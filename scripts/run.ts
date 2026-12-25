@@ -74,7 +74,7 @@ export function buildTable(leagueId: number, pool: { official: Row[] | null; own
 }
 
 async function main() {
-  const now = Date.now(), w = computeWindow(now);
+  const now = Date.now() + Number(process.env.NOW_OFFSET_H ?? 0) * H, w = computeWindow(now); // NOW_OFFSET_H: hanya untuk uji (mis. 12 = pura-pura 12 jam lagi)
   const fwStart = w.early ? w.earlyStart : w.start, fwEnd = w.early ? w.earlyEnd : w.endAll; // jendela laga yang diprediksi run ini
   const win = { start: new Date(fwStart).toISOString(), end: new Date(fwEnd).toISOString() };
   const prevMeta = readJson<Metadata>(path.join(CFG.dataDir, 'metadata.json'));

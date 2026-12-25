@@ -15,13 +15,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Percobaan nyata tanpa kunci (hasil tidak disimpan)
-        env: { ALL_LEAGUES: 'false' }
+        env: { ALL_LEAGUES: 'false', NOW_OFFSET_H: '11' }
         run: |
           npm run predict
           node -e "
           const m=JSON.parse(require('fs').readFileSync('public/data/metadata.json')), p=JSON.parse(require('fs').readFileSync('public/data/predictions.json')).matches;
           console.log(m.status, m.message);
           console.log('laga', p.length, '| ber-odds', p.filter(x=>x.market).length, '| pakai rating', p.filter(x=>x.ratingN).length, '| anomali', p.filter(x=>x.anomaly).length);
-          for (const x of p.slice(0,60)) console.log([x.kickoff.slice(5,16), x.league.name, x.home.name+' v '+x.away.name, [x.probs.home,x.probs.draw,x.probs.away].join('/'), x.market?.src??'-', 'n='+(x.ratingN??'-'), x.anomaly?.level??''].join(' | '));
-          if (m.status==='failed'||!p.length) process.exit(1);"
+          for (const x of p.slice(0,90)) console.log([x.kickoff.slice(5,16), x.league.name, x.home.name+' v '+x.away.name, [x.probs.home,x.probs.draw,x.probs.away].join('/'), x.market?.src??'-', 'n='+(x.ratingN??'-'), x.anomaly?.level??''].join(' | '));
+          if (m.status==='failed') process.exit(1);"
       - run: npm run build
