@@ -7,7 +7,7 @@ import { formatHits, hasSearch, searchMatch, type WebHit } from './search.ts';
 import { CTX_PROMPT, matchImportance, validateAiCtx, type AiCtx, type CtxHint } from './aiContext.ts';
 import type { FootballApi } from './footballApi.ts';
 
-export type AbsMap = Map<number, NonNullable<Prediction['absences']>>;
+export type AbsMap = Map<number, Omit<NonNullable<Prediction['absences']>, 'adj'>>;
 const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z\s]/g, ' ').trim();
 const last = (s: string) => norm(s).split(/\s+/).filter(Boolean).pop() ?? '';
 

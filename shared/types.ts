@@ -3,7 +3,9 @@ export interface AHLine { line:number; win:number; halfWin:number; push:number; 
 export type DataSource = 'official'|'own'|'ai'|'elo'|'market';
 export interface TeamInfo { id:number; name:string; logo?:string; rank?:number|null; form?:string|null; played:number; dataSource?:DataSource; elo?:number|null }
 /** Probabilitas implisit pasar (odds bandar, margin sudah dibuang). Dipakai HANYA sebagai sinyal statistik. */
-export interface MarketInfo { home:number; draw:number; away:number; over25?:number; books:number }
+export interface MarketInfo { home:number; draw:number; away:number; over25?:number; books:number; /** v7: asal odds */ src?:'espn'|'fd'|'api'; /** v7: peluang saat odds dibuka (bila diketahui) */ open?:Probs3 }
+/** v7: pola pasar yang tidak biasa (scripts/anomaly.ts). BUKAN bukti pengaturan skor. */
+export interface AnomalyInfo { level:'waspada'|'tinggi'; why:string[]; drift?:number }
 export interface Probs3 { home:number; draw:number; away:number }
 /** Situasi tabel satu tim menjelang laga (lihat scripts/stakes.ts). need: 1 = sedang berebut sesuatu, 0 = tanpa target. */
 export interface StakeInfo { kind:'title'|'europe'|'safe'|'relegation'|'champion'|'relegated'; need:number; defending:boolean; label:string }
@@ -55,6 +57,11 @@ export interface Prediction {
   context?:MatchContext;
   stakes?:{ home:StakeInfo; away:StakeInfo; phase:number; adj:{ home:number; away:number } };
   calib?:{ tau:number; marketW:number };
+  /** v7: versi mesin; kalibrasi otomatis hanya memakai laga dari mesin yang sama */
+  engine?:string;
+  /** v7: jumlah laga minimum kedua tim yang sudah dipelajari rating */
+  ratingN?:number;
+  anomaly?:AnomalyInfo;
 }
 export interface PredictionsFile {
   version:number; generatedAt:string; window:{ start:string; end:string }; slot?:Slot;
@@ -95,6 +102,8 @@ export interface Calibration {
   /** Sama seperti totals/history, tetapi untuk pick Opini AI (hanya laga yang punya opini AI). */
   aiTotals?:TotalsSet;
   aiHistory?:HistRow[];
+  /** v7: rekam jejak Pick Terkuat (tingkat A >= 85%, S >= 90%) & laga beranomali */
+  strong?:{ S:MarketTotal; A:MarketTotal; engineN:number; anomaly:MarketTotal };
 }
 export interface TotalsSet { x12:MarketTotal; ou25:MarketTotal; btts:MarketTotal; hdp:MarketTotal; hdpPush:number; overall:MarketTotal; combo3:MarketTotal; combo4:MarketTotal }
 export interface MarketTotal { n:number; hit:number; acc:number|null }

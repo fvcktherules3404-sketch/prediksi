@@ -1,0 +1,27 @@
+name: Uji Prediksi
+# Jalan otomatis di setiap pull request: tes + percobaan langsung ke sumber gratis. Tanpa secret, tidak mengubah situs maupun data.
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - name: Percobaan nyata tanpa kunci (hasil tidak disimpan)
+        env: { ALL_LEAGUES: 'false' }
+        run: |
+          npm run predict
+          node -e "
+          const m=JSON.parse(require('fs').readFileSync('public/data/metadata.json')), p=JSON.parse(require('fs').readFileSync('public/data/predictions.json')).matches;
+          console.log(m.status, m.message);
+          console.log('laga', p.length, '| ber-odds', p.filter(x=>x.market).length, '| pakai rating', p.filter(x=>x.ratingN).length, '| anomali', p.filter(x=>x.anomaly).length);
+          for (const x of p.slice(0,60)) console.log([x.kickoff.slice(5,16), x.league.name, x.home.name+' v '+x.away.name, [x.probs.home,x.probs.draw,x.probs.away].join('/'), x.market?.src??'-', 'n='+(x.ratingN??'-'), x.anomaly?.level??''].join(' | '));
+          if (m.status==='failed'||!p.length) process.exit(1);"
+      - run: npm run build

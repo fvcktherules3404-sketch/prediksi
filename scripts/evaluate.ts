@@ -3,7 +3,8 @@ import path from 'node:path';
 import { CFG } from './config.ts';
 import { loadResults } from './results.ts';
 import type { Calibration, HistRow, HitStat, MarketTotal, Prediction, Probs3, TotalsSet } from '../shared/types.ts';
-import { hdpPick as pickHdp } from '../shared/picks.ts';
+import { hdpPick as pickHdp, strongPick, strongHit, type StrongPick } from '../shared/picks.ts';
+import { ENGINE } from './engine.ts';
 
 /** ===== Rekam jejak & kalibrasi otomatis =====
  * Menggabungkan public/data/history/*.json (prediksi) dengan skor 90 menit sebenarnya (data/results.json, cadangan: cache fixture),
@@ -31,6 +32,7 @@ export interface Sample {
   id: number; ts: number; home: string; away: string; pick: Out; out: Out; goals: [number, number];
   probs: Probs3; raw: Probs3; model?: Probs3; market?: Probs3;
   league?: string; hdp?: { side: '1' | '2'; line: number };
+  engine?: string; strong?: StrongPick; anomaly?: boolean;
   conf: number; level: 'high' | 'medium' | 'low'; pOver25: number; pBtts: number; aiAgree?: boolean; aiPick?: Out; aiBtts?: 'yes' | 'no'; aiOu?: 'over' | 'under'; aiHdp?: { side: '1' | '2'; line: number };
 }
 
@@ -58,6 +60,7 @@ const hdpRes = (s: Sample): 'win' | 'loss' | 'push' | null => {
 };
 const total = (xs: boolean[]): MarketTotal => { const h = xs.filter(Boolean).length; return { n: xs.length, hit: h, acc: xs.length ? r4(h / xs.length) : null }; };
 const HIST_MAX = 3000;
+const strongTot = (S: Sample[], t: 'S' | 'A') => total(S.filter(s => s.engine === ENGINE && s.strong?.tier === t).map(s => strongHit(s.strong!, s.goals)));
 
 /** Riwayat & total untuk pick Opini AI (hanya laga yang punya opini AI). Pasar yang tidak diisi AI dilewati; gabungan hanya untuk laga yang AI isi 1X2 + O/U + BTTS (gabungan 4 pasar: + HDP bukan push). */
 function aiBook(samples: Sample[]): { totals: TotalsSet; history: HistRow[] } {
@@ -96,15 +99,17 @@ export function summarize(samples: Sample[], now = new Date()): Calibration {
   const lvl = (l: 'high' | 'medium' | 'low') => hit(samples.filter(x => x.level === l).map(x => x.pick === x.out));
   const withAi = samples.filter(x => x.aiAgree !== undefined), withAiPick = samples.filter(x => x.aiPick !== undefined);
 
+  // v7: penalaan hanya dari laga yang diprediksi mesin yang SEDANG dipakai; rekam jejak yang tampil tetap memuat semua laga
+  const own = samples.filter(s => s.engine === undefined || s.engine === ENGINE), nT = own.length;
   // --- ketajaman (tau) dari probabilitas mentah (sebelum temperatur) ---
-  let tauRaw: number | null = null, tau = 1, note = `Menunggu ${CFG.calMinN} laga untuk menuning ketajaman (baru ${n}).`;
-  if (n >= 30) tauRaw = argmin(range(0.6, 1.8, 0.05), t => mean(samples.map(s => ll(tempered(s.raw, t), s.out)))!);
-  if (n >= CFG.calMinN && tauRaw !== null) {
-    tau = Math.min(CFG.tauMax, Math.max(CFG.tauMin, 1 + (n / (n + CFG.calMinN)) * (tauRaw - 1)));
-    note = `Ketajaman dituning dari ${n} laga (tau mentah ${tauRaw.toFixed(2)} -> dipakai ${tau.toFixed(2)}).`;
+  let tauRaw: number | null = null, tau = 1, note = `Menunggu ${CFG.calMinN} laga untuk menuning ketajaman (baru ${nT}).`;
+  if (nT >= 30) tauRaw = argmin(range(0.6, 1.8, 0.05), t => mean(own.map(s => ll(tempered(s.raw, t), s.out)))!);
+  if (nT >= CFG.calMinN && tauRaw !== null) {
+    tau = Math.min(CFG.tauMax, Math.max(CFG.tauMin, 1 + (nT / (nT + CFG.calMinN)) * (tauRaw - 1)));
+    note = `Ketajaman dituning dari ${nT} laga (tau mentah ${tauRaw.toFixed(2)} -> dipakai ${tau.toFixed(2)}).`;
   }
   // --- bobot pasar dari laga yang punya model murni + pasar ---
-  const mk = samples.filter(s => s.model && s.market);
+  const mk = own.filter(s => s.model && s.market);
   let bestW: number | null = null, marketW = CFG.marketWeight;
   const llAt = (w: number) => mean(mk.map(s => ll(blended(s.model!, s.market!, w), s.out)));
   if (mk.length >= 20) bestW = argmin(range(0, 1, 0.05), w => llAt(w)!);
@@ -144,6 +149,7 @@ export function summarize(samples: Sample[], now = new Date()): Calibration {
       hdp: hit(samples.filter(s => s.aiHdp).map(s => ahResult(s.aiHdp!.side === '1' ? s.goals[0] - s.goals[1] : s.goals[1] - s.goals[0], s.aiHdp!.line)).filter(r => r !== 0).map(r => r === 1)) },
     market: { n: mk.length, llModel: r4(llAt(0)), llMarket: r4(llAt(1)), llBlend: r4(llAt(marketW)), bestW: bestW === null ? null : r4(bestW) },
     tuning: { tauRaw: r4(tauRaw), tau: r4(tau)!, marketW: r4(marketW)!, note }, recent, totals, history, aiTotals: aiB.totals, aiHistory: aiB.history,
+    strong: { S: strongTot(samples, 'S'), A: strongTot(samples, 'A'), engineN: samples.filter(s => s.engine === ENGINE).length, anomaly: total(samples.filter(s => s.anomaly).map(s => s.pick === s.out)) },
   };
 }
 
@@ -188,6 +194,7 @@ export function loadSamples(): Sample[] {
     if (!sc || !p.probs) continue;
     const pick = (p.picks?.pick1x2 ?? 'X') as Out, mk = p.market;
     out.push({
+      engine: p.engine ?? 'lama', strong: strongPick(p), anomaly: !!p.anomaly,
       id: p.id, ts: p.timestamp, league: p.league?.name, hdp: hdpPick(p), home: p.home.name, away: p.away.name, pick, out: outcome(sc[0], sc[1]), goals: sc,
       probs: p.probs, raw: p.rawProbs ?? p.probs, model: p.modelProbs, market: mk ? { home: mk.home, draw: mk.draw, away: mk.away } : undefined,
       conf: p.confidence, level: p.confidenceLevel, pOver25: p.ou?.[1]?.over ?? 0.5, pBtts: p.btts?.yes ?? 0.5,

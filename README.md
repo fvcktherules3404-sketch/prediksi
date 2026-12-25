@@ -71,3 +71,7 @@ Kartu menampilkan situasi tabel tiap tim (mengejar juara/4 besar, menjaga posisi
 
 ## v6: AI membaca konteks laga
 Gemini kini juga membaca berita (hasil Tavily yang sama, **tanpa panggilan/kredit tambahan**) untuk rotasi pemain, motivasi (sudah juara/degradasi/lolos/gugur), kelelahan nyata, skor leg 1 yang belum tercatat, dan derbi. Setiap sinyal wajib membawa kutipan asli dari sumber dan divalidasi ketat; efeknya kecil dan dibatasi (maks. sekitar -5,8% xG per tim). Chip berbingkai putus-putus bertanda 🤖/AI = dibaca AI dari berita. Matikan dengan `AI_CONTEXT=false`, atau jadikan label saja dengan `CTX_AI_SCALE=0`. Rincian: `docs/MODEL.md` (bagian v6). Uji tanpa jaringan: salin proyek ke folder lain lalu `npx tsx e2e_mock.ts`.
+
+
+## v7
+Rating baru yang belajar dari odds, sumber data tanpa kunci (ESPN + football-data.co.uk) saat API-Football mati, detektor anomali pasar, dan **Pick Terkuat**. Rumus dan hasil uji: `docs/MODEL.md` bagian v7. Uji ulang: `npm run backtest:v7`.

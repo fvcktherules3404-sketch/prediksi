@@ -13,6 +13,8 @@ import { type TableCtx, stakeMultipliers } from './stakes.ts';
  * 7. (v2) Keyakinan = ketegasan peluang x kualitas data x kesepakatan model-pasar x jenis laga.
  */
 export const MAXG = 10;
+/** Versi mesin. Naikkan setiap rumus berubah supaya kalibrasi otomatis tidak tercampur hasil rumus lama. */
+export const ENGINE = 'v7';
 const FACT: number[] = [1];
 for (let i = 1; i <= MAXG + 2; i++) FACT[i] = FACT[i - 1] * i;
 export const pois = (k: number, l: number) => Math.exp(-l) * Math.pow(l, k) / FACT[k];
@@ -153,7 +155,7 @@ export function absenceImpact(list?: Absence[]) {
 }
 type AbsIn = { home: Absence[]; away: Absence[]; source: 'ai' | 'api' | 'both'; checked: boolean };
 
-export interface Ext { market?: MarketInfo | null; marketW?: number; tau?: number; table?: TableCtx | null; ctx?: MatchContext | null }
+export interface Ext { market?: MarketInfo | null; marketW?: number; tau?: number; table?: TableCtx | null; ctx?: MatchContext | null; /** v7: xG dari rating yang belajar dari pasar (scripts/ratings.ts) */ rating?: { lh: number; la: number; n: number } | null }
 type T3 = [number, number, number];
 
 /** Statistik dari matriks skor: peluang 1X2 dan Over 2.5. */
@@ -193,7 +195,7 @@ export function fitLambdas(lh0: number, la0: number, t: { p: T3; o25?: number })
 }
 
 export function buildPrediction(fx: any, homeRow: any | null, awayRow: any | null, lg: LeagueAvg, elo?: EloInfo | null, abs?: AbsIn | null, ext?: Ext): Prediction {
-  let lh: number, la: number, minGames = 0, eloOnly = false;
+  let lh: number, la: number, minGames = 0, eloOnly = false; const rt = ext?.rating && ext.rating.n > 0 ? ext.rating : null;
   if (homeRow && awayRow) {
     const s = expectedGoals(homeRow, awayRow, lg); lh = s.lh; la = s.la; minGames = s.minGames;
     if (elo) { // gabung di ruang logaritma: bobot klasemen naik seiring jumlah laga
@@ -201,7 +203,11 @@ export function buildPrediction(fx: any, homeRow: any | null, awayRow: any | nul
       lh = Math.exp(w * Math.log(lh) + (1 - w) * Math.log(e.lh)); la = Math.exp(w * Math.log(la) + (1 - w) * Math.log(e.la));
     }
   } else if (elo) { const e = eloExpectedGoals(elo, lg); lh = e.lh; la = e.la; eloOnly = true; }
-  else throw new Error('buildPrediction: tidak ada data klasemen maupun Elo');
+  else if (rt) { lh = rt.lh; la = rt.la; }
+  else throw new Error('buildPrediction: tidak ada data klasemen, Elo, maupun rating');
+  if (rt && !elo?.fromMarket) { // v7: rating menggantikan rumus lama secara bertahap; sesudah ~10 laga hampir seluruhnya rating
+    const w = rt.n / (rt.n + CFG.ratingK); lh = clamp(Math.exp((1 - w) * Math.log(lh) + w * Math.log(rt.lh)), 0.2, 4.5); la = clamp(Math.exp((1 - w) * Math.log(la) + w * Math.log(rt.la)), 0.2, 4.5); minGames = Math.max(minGames, rt.n);
+  }
   let adj: { home: number; away: number } | undefined;
   if (abs && (abs.home.length || abs.away.length)) {
     const H = absenceImpact(abs.home), A = absenceImpact(abs.away), h0 = lh, a0 = la;
@@ -231,7 +237,7 @@ export function buildPrediction(fx: any, homeRow: any | null, awayRow: any | nul
   const market = ext?.market ?? null, tau = clamp(ext?.tau ?? 1, CFG.tauMin, CFG.tauMax);
   let mw = 0, p3: T3 = model3, o25t: number | undefined;
   if (market) {
-    mw = clamp(ext?.marketW ?? CFG.marketWeight, 0, 0.95) * (market.books >= 3 ? 1 : 0.7); // sedikit bandar -> pasar kurang dipercaya
+    mw = clamp(ext?.marketW ?? CFG.marketWeight, 0, 0.97); // v7: satu bandar besar terbukti setara rata-rata bandar (log-loss 1,0062 vs 1,0061 di 2.930 laga), jadi tidak lagi dipotong
     p3 = geoBlend(model3, [market.home, market.draw, market.away], mw);
     if (market.over25 !== undefined) o25t = (1 - mw) * s0.o25 + mw * market.over25;
   }
@@ -257,7 +263,7 @@ export function buildPrediction(fx: any, homeRow: any | null, awayRow: any | nul
   const pick = decide1x2(ph, pd, pa), maxP = Math.max(ph, pd, pa);
   // --- Keyakinan v2: ketegasan x kualitas data x kesepakatan model-pasar x jenis laga ---
   const aiData = homeRow?.source === 'ai' || awayRow?.source === 'ai';
-  let q = 0.30 + (elo && !elo.fromMarket ? 0.25 : 0) + 0.25 * clamp(minGames / 15, 0, 1) + (market ? 0.25 * Math.min(1, market.books / 3) : 0);
+  let q = 0.30 + (elo && !elo.fromMarket ? 0.25 : 0) + 0.25 * clamp(minGames / 15, 0, 1) + (market ? 0.25 : 0);
   if (aiData) q *= 0.6; // data AI belum terverifikasi
   if (elo?.fromMarket) q *= CFG.marketOnlyQualityFactor; // tidak ada model independen, hanya odds
   q = clamp(q, 0, 1);
@@ -294,6 +300,6 @@ export function buildPrediction(fx: any, homeRow: any | null, awayRow: any | nul
     aiSummary: 'AI analysis unavailable.',
     absences: abs && adj ? { ...abs, adj } : undefined,
     stakes, context,
-    modelProbs: P3(model3), rawProbs: P3(raw3), market: market ?? undefined, calib: { tau, marketW: r3(mw) },
+    modelProbs: P3(model3), rawProbs: P3(raw3), market: market ?? undefined, calib: { tau, marketW: r3(mw) }, engine: ENGINE, ratingN: rt?.n,
   };
 }

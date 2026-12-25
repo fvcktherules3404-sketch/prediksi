@@ -51,7 +51,7 @@ export function parseMarket(resp: any[]): MarketInfo | null {
   const ws = use.reduce((a, r) => a + r.w, 0), avg = [0, 1, 2].map(i => use.reduce((a, r) => a + r.w * r.p[i], 0) / ws);
   const z = avg.reduce((a, b) => a + b, 0), os = use.filter(r => r.o !== undefined), wo = os.reduce((a, r) => a + r.w, 0);
   const r3 = (x: number) => Math.round(x * 1000) / 1000;
-  return { home: r3(avg[0] / z), draw: r3(avg[1] / z), away: r3(avg[2] / z), over25: wo ? r3(os.reduce((a, r) => a + r.w * (r.o as number), 0) / wo) : undefined, books: use.length };
+  return { home: r3(avg[0] / z), draw: r3(avg[1] / z), away: r3(avg[2] / z), over25: wo ? r3(os.reduce((a, r) => a + r.w * (r.o as number), 0) / wo) : undefined, books: use.length, src: 'api' };
 }
 
 /** Ambil odds tiap laga (urut jam kick-off, maks CFG.oddsMaxRequests). Hasil ringkas di-cache `mkt_<id>` selama oddsTtlH.
@@ -64,6 +64,7 @@ export async function collectOdds(api: FootballApi, fixtures: any[], budget = CF
   const list = keepOrder ? [...fixtures] : [...fixtures].sort((a, b) => pr(a) - pr(b) || a.fixture.timestamp - b.fixture.timestamp);
   for (const f of list) {
     const id = f.fixture.id as number, key = `mkt_${id}`;
+    if (map.has(id)) continue; // v7: sudah punya odds dari sumber tanpa kuota
     const c = readCache<MarketInfo | null>(CFG.cacheDir, key);
     if (c && (Date.now() - c.ts) / 3.6e6 <= CFG.oddsTtlH) { if (c.data) map.set(id, c.data); continue; }
     if (requested >= budget) break;
