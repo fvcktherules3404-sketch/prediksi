@@ -75,7 +75,7 @@ export function buildTable(leagueId: number, pool: { official: Row[] | null; own
 
 async function main() {
   const now = Date.now() + Number(process.env.NOW_OFFSET_H ?? 0) * H, w = computeWindow(now); // NOW_OFFSET_H: hanya untuk uji (mis. 12 = pura-pura 12 jam lagi)
-  const fwStart = w.early ? w.earlyStart : w.start, fwEnd = w.early ? w.earlyEnd : w.endAll; // jendela laga yang diprediksi run ini
+  const fwStart = w.early ? w.earlyStart : w.start; let nextDay = false, fwEnd = w.early ? w.earlyEnd : w.endAll; // jendela laga yang diprediksi run ini
   const win = { start: new Date(fwStart).toISOString(), end: new Date(fwEnd).toISOString() };
   const prevMeta = readJson<Metadata>(path.join(CFG.dataDir, 'metadata.json'));
   const fail = (message: string) => {
@@ -102,12 +102,18 @@ async function main() {
   const apiDown = fxRes.every(r => r === null);
   if (apiDown && !espn?.items.length) return fail('API-Football dan sumber cadangan ESPN sama-sama gagal. Prediksi lama dipertahankan.');
   if (apiDown) console.warn('::warning::API-Football tidak bisa dipakai (cek status akun di dashboard-nya). Jadwal & hasil memakai ESPN.');
-  const seen = new Set<number>();
-  const fixtures = (apiDown ? espn!.items.map(x => x.f) : fxRes.flatMap(r => r?.data ?? [])).filter((f: any) => {
+  const pickFx = () => { const seen = new Set<number>(); return (apiDown ? espn!.items.map(x => x.f) : fxRes.flatMap(r => r?.data ?? [])).filter((f: any) => {
     if (seen.has(f.fixture.id)) return false; seen.add(f.fixture.id);
     const t = f.fixture.timestamp * 1000;
     return t >= fwStart && t <= fwEnd && f.fixture.status.short === 'NS' && (apiDown || CFG.allLeagues || CFG.leagues.includes(f.league.id)) && isSeniorMen(f);
-  });
+  }); };
+  let fixtures = pickFx();
+  // Sesi malam yang laganya sudah habis (mis. lewat tengah malam): tampilkan pratinjau hari berikutnya, jangan situs kosong.
+  if (!fixtures.length && w.slot === 'malam' && !w.early) {
+    nextDay = true; fwEnd += DAY; win.end = new Date(fwEnd).toISOString();
+    if (!apiDown) fxRes.push(await api.get('fixtures', { date: addDays(w.dateB, 1), timezone: 'Asia/Jakarta' }, CFG.fixturesTtlH));
+    fixtures = pickFx();
+  }
   console.log(`Window ${win.start} → ${win.end}: ${fixtures.length} pertandingan`);
 
   // 2) Kumpulkan hasil pertandingan selesai -> klasemen buatan sendiri (data/results.json, 1 request/hari)
@@ -233,7 +239,7 @@ async function main() {
     p.anomaly = detectAnomaly(p); if (!p.anomaly) continue;
     p.confidence = Math.round(p.confidence * anomalyFactor(p.anomaly)); p.confidenceLevel = p.confidence >= 50 ? 'high' : p.confidence >= 30 ? 'medium' : 'low';
   }
-  for (const p of preds) { p.slot = slotOfTs(p.timestamp); if (w.slot === 'pagi' && p.slot === 'malam') p.preview = true; p.headline = pickHeadline(p, CFG.headlineMinP); }
+  for (const p of preds) { p.slot = slotOfTs(p.timestamp); if (nextDay || (w.slot === 'pagi' && p.slot === 'malam')) p.preview = true; p.headline = pickHeadline(p, CFG.headlineMinP); }
   preds.sort((a, b) => a.timestamp - b.timestamp);
 
   // 4) Gemini (opsional; gagal => tetap ada prediksi)

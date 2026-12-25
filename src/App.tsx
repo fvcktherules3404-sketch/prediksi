@@ -151,7 +151,7 @@ function Card({ p }: { p: Prediction }) {
     <article className="card">
       <header><span>{p.league.name}{p.league.country ? ` · ${p.league.country}` : ''}</span><span>{time(p.kickoff)}</span></header>
       {p.anomaly && <div className={`anom ${p.anomaly.level}`}>{p.anomaly.level === 'tinggi' ? '🚨 Anomali pasar tinggi' : '⚠️ Anomali pasar'} · {p.anomaly.why.join(' · ')}. <small>Pola angka, bukan bukti pengaturan skor. Sebaiknya dilewati.</small></div>}
-      {p.preview && <div className="prev" title="Dibuat sesi pagi. Dihitung ulang otomatis jam 21:00 WIB dengan odds & berita terbaru.">⏳ Pratinjau · diperbarui 21:00 WIB</div>}
+      {p.preview && <div className="prev" title="Dibuat lebih awal. Dihitung ulang otomatis di update berikutnya dengan odds & berita terbaru.">⏳ Pratinjau · diperbarui lagi mendekati laga</div>}
       <div className="teams">
         <div>{p.home.logo && <img src={p.home.logo} alt="" loading="lazy" />}<b>{p.home.name}</b><small>#{p.home.rank ?? '-'} <Form f={p.home.form} /><Src s={p.home.dataSource} /></small></div>
         <Vs p={p} />
