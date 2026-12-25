@@ -113,9 +113,11 @@ async function main() {
   // 2) Kumpulkan hasil pertandingan selesai -> klasemen buatan sendiri (data/results.json, 1 request/hari)
   // Sesi malam melewati pengumpulan hasil (sudah dilakukan sesi pagi; hemat kuota)
   const col = !apiDown && w.slot === 'pagi' ? await collectResults(api, results, w.dateA) : { added: 0, days: 0, stoppedEarly: false };
-  if (apiDown) { // tanpa kuota: kumpulkan semua laga selesai sejak data terakhir (menutup hari-hari yang bolong)
-    for (const f of espn!.items.map(x => x.f).filter(f => ['FT', 'AET', 'PEN'].includes(f.fixture.status.short) && isSeniorMen(f)).sort((a, b) => a.fixture.timestamp - b.fixture.timestamp)) if (addFixture(results, f)) col.added++;
-    const y = addDays(w.dateA, -1); if (!results.lastDate || results.lastDate < y) results.lastDate = y; col.days = back;
+  // v7: ESPN menambal hasil. API mati -> semua laga selesai. API hidup -> hanya hari-hari bolong (paket gratis cuma boleh mengambil kemarin); laga kembar dibuang addFixture.
+  if (espn && (apiDown || (lastBefore && lastBefore < addDays(w.dateA, -2)))) {
+    const lim = apiDown ? Infinity : Date.parse(addDays(w.dateA, -1) + 'T00:00:00Z') - CFG.tzOffsetHours * H; // API: mulai kemarin WIB
+    for (const f of espn.items.map(x => x.f).filter(f => ['FT', 'AET', 'PEN'].includes(f.fixture.status.short) && f.fixture.timestamp * 1000 < lim && isSeniorMen(f)).sort((a, b) => a.fixture.timestamp - b.fixture.timestamp)) if (addFixture(results, f)) col.added++;
+    const y = addDays(w.dateA, apiDown ? -1 : -2); if (!results.lastDate || results.lastDate < y) results.lastDate = y; col.days = Math.max(col.days, back);
   }
   // v7: catatan laga untuk rating. Odds laga itu diambil dari prediksi yang tersimpan (atau ESPN bila masih ada).
   let book: RatingBook | null = null;
