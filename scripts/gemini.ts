@@ -69,14 +69,15 @@ export function applyOpinion(p: Prediction, o: RawOpinion): boolean {
   return agree;
 }
 
-export async function addAiOpinions(preds: Prediction[], key: string | undefined, model = CFG.geminiModel) {
+export async function addAiOpinions(preds: Prediction[], key: string | undefined, model = CFG.geminiModel, lesson = '') {
   const out = { done: 0, agree: 0, error: undefined as string | undefined };
   if (!key || !CFG.useAiOpinion || !hasSearch()) return out;
   const today = new Date().toISOString().slice(0, 10), todo: Prediction[] = [];
   const pool = [...preds].sort((a, b) => b.confidence - a.confidence).slice(0, CFG.opinionBatchSize * CFG.opinionMaxCalls); // laga paling yakin dulu
-  for (const p of pool) {
+  const can = new Set(pool);
+  for (const p of preds) { // cache dibaca untuk SEMUA laga; pencarian baru hanya untuk laga teratas
     const c = readCache<RawOpinion>(CFG.cacheDir, `ai_opinion_${p.id}`);
-    if (c && (Date.now() - c.ts) / 3.6e6 <= CFG.opinionTtlH) { out.done++; if (applyOpinion(p, c.data)) out.agree++; } else todo.push(p);
+    if (c && (Date.now() - c.ts) / 3.6e6 <= CFG.opinionTtlH) { out.done++; if (applyOpinion(p, c.data)) out.agree++; } else if (can.has(p)) todo.push(p);
   }
   for (let i = 0; i < todo.length; i += CFG.opinionBatchSize) {
     const batch = todo.slice(i, i + CFG.opinionBatchSize);
@@ -89,7 +90,7 @@ export async function addAiOpinions(preds: Prediction[], key: string | undefined
       }
     } catch (e) { out.error = (e as Error).message; console.warn('[opini-web] gagal:', out.error); break; }
     if (!blocks.length) continue;
-    const prompt = `Hari ini ${today}. Kamu analis sepak bola. Berdasarkan SUMBER web di bawah (berita terbaru, form, cedera/skorsing, head-to-head), beri prediksi MANDIRI untuk tiap laga.\n` +
+    const prompt = `Hari ini ${today}. ${lesson}Kamu analis sepak bola. Berdasarkan SUMBER web di bawah (berita terbaru, form, cedera/skorsing, head-to-head), beri prediksi MANDIRI untuk tiap laga.\n` +
       `pick: \"1\" = kandang (tim pertama) menang, \"X\" = seri, \"2\" = tandang (tim kedua) menang, untuk hasil 90 menit. score: skor akhir 90 menit, format \"2-1\", HARUS konsisten dengan pick. ` +
       `reason: 1-2 kalimat bahasa Indonesia berdasarkan fakta yang tertulis di SUMBER (boleh mengaitkan dengan KONTEKS TABEL bila ada: tim yang sudah aman cenderung tidak ngoyo, tim yang mengejar target butuh poin); JANGAN menebak, JANGAN memakai ingatan di luar SUMBER, JANGAN menjamin hasil. Jika SUMBER tidak cukup untuk sebuah laga, OMIT laga itu.\n` +
       `style: 1-2 kalimat bahasa Indonesia tentang pola permainan kedua tim (formasi, gaya menyerang/bertahan, pressing, serangan balik, bola mati) HANYA jika tertulis di SUMBER; jika tidak ada, isi string kosong.\n` +

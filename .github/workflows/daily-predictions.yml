@@ -9,6 +9,10 @@ on:
     - cron: '30 22 * * *'  # run dini: 05:30 WIB, hanya laga 06:00-08:00 (masih kuota hari kemarin UTC; ringan, cache & odds run malam dipakai ulang)
     - cron: '10 0 * * *'   # sesi pagi: 07:10 WIB (laga 06:00 - 20:59)
     - cron: '0 14 * * *'   # sesi malam: 21:00 WIB (laga 21:00 - 05:59)
+    # Update ringan mendekati laga: odds & peluang baru, berita/opini AI dipakai ulang (hemat kuota Tavily)
+    - cron: '20 7 * * *'   # 14:20 WIB
+    - cron: '20 10 * * *'  # 17:20 WIB
+    - cron: '40 16 * * *'  # 23:40 WIB
   workflow_dispatch:   # GitHub -> Actions -> Daily Predictions -> Run workflow
     inputs:
       backfill_days:
@@ -47,7 +51,8 @@ jobs:
           TAVILY_API_KEY_3: ${{ secrets.TAVILY_API_KEY_3 }}       # opsional
           BACKFILL_DAYS: ${{ inputs.backfill_days || '5' }}
           ALL_LEAGUES: 'false'        # hanya liga pilihan (lihat DEFAULT_LEAGUES di scripts/config.ts)
-          ODDS_MAX_REQUESTS: '15'     # odds diurutkan menurut prioritas liga
+          LIGHT: ${{ github.event_name == 'schedule' && contains(fromJSON('["20 7 * * *","20 10 * * *","40 16 * * *"]'), github.event.schedule) }}
+          ODDS_MAX_REQUESTS: ${{ github.event_name == 'schedule' && contains(fromJSON('["20 7 * * *","20 10 * * *","40 16 * * *"]'), github.event.schedule) && '8' || '15' }}     # odds diurutkan menurut prioritas liga
         run: npm run predict
       - name: Commit data
         run: |
