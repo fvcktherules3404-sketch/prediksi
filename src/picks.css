@@ -28,3 +28,9 @@
 .track .rec .push{color:#854d0e;background:#fef9c3}
 .track .rec span small{opacity:.75}
 .openhist{margin-top:6px;padding:5px 12px;border-radius:999px;border:1px solid #bae6fd;background:#e0f2fe;color:#075985;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+
+/* v7: Pick Terkuat & anomali pasar */
+.ro.strong{border-color:#1f9d61}.ro.strong.S em{background:#1f9d61;color:#fff}.ro.strong em{padding:0 .4em;border-radius:4px}
+.anom{margin:.5rem 0;padding:.45rem .6rem;border-radius:8px;font-size:.8rem;line-height:1.4;border:1px solid #c98a1b;background:rgba(201,138,27,.12)}
+.anom.tinggi{border-color:#d0453b;background:rgba(208,69,59,.13)}
+.anom small{opacity:.8}

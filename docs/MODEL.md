@@ -99,3 +99,31 @@ Total penurunan per tim dibatasi `ctxAiMaxXg` = 0,06 (sekitar -5,8%); faktor key
 **Status bukti:** efek ini **belum bisa di-backtest** (tidak ada data historis berita/rotasi di repo), jadi bobotnya sengaja kecil. Cara memantau: `calibration.json` sudah mencatat akurasi per level keyakinan; bandingkan laga bertag AI (`context.info.ai` di `public/data/history/*.json`) dengan yang tidak setelah 150+ laga. Sakelar: `AI_CONTEXT=false` (mati total, kembali persis seperti v5), `CTX_AI_SCALE=0` (label tetap tampil, xG dan keyakinan tidak berubah), `CTX_AI_SCALE=0.5` (setengah efek).
 
 **Cakupan per jenis laga:** kelelahan (perpanjangan waktu/perjalanan dari berita, melengkapi jeda hari dari sistem), juara/degradasi pasti (status dari berita bila tabel tidak tersedia), leg kedua (skor leg 1), final (kelelahan/rotasi/status; label final tetap dari sistem), derbi (di luar daftar), grup timnas (rotasi/lolos/gugur dari berita, melengkapi hitungan klasemen). Batasan: kualitas bergantung pada hasil pencarian Tavily (5 hasil, 600 karakter per hasil); pencarian berita berbahasa Inggris paling andal, sumber berbahasa lain sering gagal lolos cek kutipan (aman: sinyal dibuang, bukan salah pakai).
+
+
+## v7: rating yang belajar dari pasar, sumber tanpa kunci, anomali, Pick Terkuat
+
+**Kenapa:** 61% prediksi lama tidak punya odds dan hasilnya nyaris acak (log-loss 1,065; acak 1,099). Sejak 7 Des 2026 ketiga akun API-Football di-suspend sehingga situs berhenti diperbarui.
+
+**1. Rating (`scripts/ratings.ts`).** Tiap tim punya rating serang dan bertahan per liga (skala log), diperbarui setelah tiap laga dari gol (langkah kecil 0,01) dan dari xG tersirat odds laga itu (langkah 0,25). Odds laga yang sedang ditebak tidak dipakai di sini. Bobot terhadap rumus lama = `laga/(laga+2)`. Hanya untuk laga liga; laga antarliga dan tim nasional tetap memakai Elo + odds.
+
+**2. Bobot pasar** 0,80 -> 0,95 dan tidak lagi dipotong saat hanya ada satu bandar (Bet365 sendiri 1,0062; rata-rata bandar 1,0061; 2.930 laga).
+
+**3. Hasil** (`npm run backtest:v7`, tiap laga hanya memakai data sebelumnya)
+
+| Data | Lama | v7 |
+|---|---|---|
+| CSV, 30% laga terakhir, tanpa odds laga itu | log-loss 1,0299 (8.379 laga) | 1,0130 (8.494 laga); pasar 1,0037 |
+| Prediksi asli situs, semua (3.255) | benar 50,3% / 1,0133 | 51,7% / 0,9936 |
+| Tanpa odds, rating >= 10 laga (598) | benar 46,7% / 1,0531 | 53,2% / 0,9924 |
+| Tanpa odds, rating < 10 laga (1.374) | benar 46,1% / 1,0708 | 46,6% / 1,0550 |
+
+Over/Under 2.5 praktis tidak berubah (57,2% -> 57,0%). `ratingK` dan bobot pasar dipilih dengan melihat data situs yang sama, jadi angka situs sedikit optimistis; angka CSV memakai set uji terpisah.
+
+**4. Pick Terkuat (`shared/picks.ts`).** Peluang tertinggi dari menang / menang-atau-seri / Over 1.5 / Under 3.5. S = >= 90% dan ber-odds: 487/521 benar (93,5%) di CSV, 196/203 (96,6%) di riwayat situs. A = >= 85%: 88,9% dan 86,3%. Tidak ada tebakan yang pasti.
+
+**5. Anomali pasar (`scripts/anomaly.ts`).** Sinyal: unggulan turun >= 5 poin sejak odds dibuka (unggulan menang 45%, dinilai 52% saat dibuka; 523 dari 8.953 laga), atau pasar >= 12 poin di bawah rating untuk unggulan (menang 35%, pasar 45%; 251 laga). Laga bertanda dikeluarkan dari Pick Terkuat dan keyakinannya dipotong. Ini **bukan** bukti pengaturan skor. Besar potongan keyakinan (15%/30%) belum diuji.
+
+**6. Sumber tanpa kunci.** ESPN (jadwal, hasil, odds pembukaan + terkini; bukan API resmi, bisa berubah) dan football-data.co.uk (hasil + odds). API-Football dipakai lebih dulu bila aktif. Sakelar: `USE_ESPN`, `USE_FD`, `USE_RATINGS` = `false`.
+
+**7. Kalibrasi otomatis** hanya memakai laga dari mesin dengan versi yang sama (`ENGINE` di `engine.ts`), supaya kesalahan rumus lama tidak ikut mengoreksi rumus baru.

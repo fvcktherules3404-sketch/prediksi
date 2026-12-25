@@ -63,20 +63,20 @@ export const CFG = {
   rho: -0.07,               // (backtest: klub -0.04..-0.07, timnas -0.10) koreksi Dixon-Coles skor rendah
   tempoSpread: 0.2,         // ketidakpastian tempo laga (campuran 3 skenario) -> ekor gol lebih realistis
   eloOnlyPenalty: 0.85,     // (tidak dipakai lagi sejak rumus keyakinan v2; dibiarkan agar env lama tidak error)
-  nationalLeagues: new Set<number>([1, 4, 5, 6, 9, 10, 22, 25, 29, 30, 31, 32, 33, 34, 35, 36, 1247]), // pakai eloratings.net (25 = Gulf Cup, 1247 = FIFA Asean Cup)
-  neutralLeagues: new Set<number>([1, 4, 6, 9]),                              // turnamen final: tanpa keunggulan kandang
-  noStandingsLeagues: new Set<number>([1, 4, 5, 6, 9, 10, 22, 25, 29, 30, 31, 32, 33, 34, 35, 36, 1247]), // turnamen antarnegara: lewati Gemini
+  nationalLeagues: new Set<number>([1, 4, 5, 6, 7, 9, 10, 22, 24, 25, 29, 30, 31, 32, 33, 34, 35, 36, 1247]), // pakai eloratings.net (25 = Gulf Cup, 1247 = FIFA Asean Cup)
+  neutralLeagues: new Set<number>([1, 4, 6, 7, 9]),                              // turnamen final: tanpa keunggulan kandang
+  noStandingsLeagues: new Set<number>([1, 4, 5, 6, 7, 9, 10, 22, 24, 25, 29, 30, 31, 32, 33, 34, 35, 36, 1247]), // turnamen antarnegara: lewati Gemini
 
   // --- v2: odds pasar sebagai sinyal (API-Football /odds, 1 request/laga, di-cache ringkas 6 jam) ---
   useOdds: env.USE_ODDS !== 'false', oddsTtlH: 6, oddsMaxRequests: Number(env.ODDS_MAX_REQUESTS ?? 30) /* per sesi (2 sesi/hari berbagi kuota 100); laga tanpa data tim tetap diprediksi dari odds bila kuota cukup */,
-  marketWeight: 0.8,                 // (backtest: 0.6 -> 0.8; terbaik 1.0 pada odds penutupan, dikurangi agar aman) bobot pasar di ruang log (awal). Setelah cukup data, dituning otomatis oleh evaluate.ts
+  marketWeight: 0.95,                // (backtest: 0.6 -> 0.8; terbaik 1.0 pada odds penutupan, dikurangi agar aman) bobot pasar di ruang log (awal). Setelah cukup data, dituning otomatis oleh evaluate.ts
   sharpBooks: ['pinnacle'],          // bandar 'tajam' diberi bobot 3x saat merata-ratakan
   // --- v2: kalibrasi otomatis dari rekam jejak (public/data/calibration.json) ---
   calibrationFile: 'public/data/calibration.json',
-  calMinN: 150,                      // min. laga dinilai sebelum temperatur (ketajaman) boleh diubah
+  calMinN: 300,                      // min. laga dinilai sebelum temperatur (ketajaman) boleh diubah
   calMinMarketN: 60,                 // min. laga ber-odds sebelum bobot pasar boleh diubah
   tauMin: 0.85, tauMax: 1.25,        // batas temperatur probabilitas (>1 = lebih tajam, <1 = lebih landai)
-  marketWMin: 0.2, marketWMax: 0.85,
+  marketWMin: 0.2, marketWMax: 0.97,
   // --- v3: taruhan laga (tim mengejar target vs tim sudah aman) & fase musim. Diuji di backtest.ts bagian H (hold-out 30%) ---
   // Hasil: efek RELATIF (tim yang masih berebut juara/4 besar/degradasi lebih tajam daripada lawan yang tanpa target) memperbaiki log-loss 1X2 secara nyata
   // (-0.003 +/- 0.001) tanpa mengganggu Over/Under. Efek "akhir musim = gol lebih sedikit" TIDAK didukung data: memaksanya memperburuk Over/Under secara nyata
@@ -109,6 +109,11 @@ export const CFG = {
   ctxAiConfStep: 0.04, ctxAiConfMin: 0.92,               // tiap tim dengan rotasi besar / motivasi rendah memotong keyakinan 4% (min. x0,92)
   ctxAiLegTrust: 0.7,                                    // skor leg 1 dari AI dipercaya 70% dibanding catatan sendiri (ctxLeg2K x 0,7)
   recentKeep: 4, recentMaxAgeDays: 21,                                                            // riwayat waktu laga per tim (untuk jeda/kelelahan) di data/results.json
+  // --- v7: rating serang/bertahan yang belajar dari odds laga sebelumnya (scripts/ratings.ts). Dituning di 19.548 laga, diuji di 8.379 laga ---
+  useRatings: env.USE_RATINGS !== 'false', rating: { eta: 0.01, etaMkt: 0.25, k0: 3, keep: 0.8, etaLeague: 0.004 },
+  useEspn: env.USE_ESPN !== 'false', useFd: env.USE_FD !== 'false', espnMaxBackDays: 30, // sumber tanpa kunci (scripts/espn.ts, scripts/freeData.ts)
+  ratingK: 2,                                            // bobot rating = laga/(laga+K); sisanya rumus lama (klasemen + Elo)
+  fdCsvDir: 'data/backtest', matchLogFile: 'data/matches.json',
   // --- v2: keyakinan ---
   aiAgreeBonus: 4, aiDisagreePenalty: 8, // opini AI sepakat/beda dengan pick (kecil; dituning manual setelah melihat calibration.json -> ai)
   friendlyLeagues: new Set<number>([10, 667]), friendlyConfFactor: 0.85, // laga persahabatan: rotasi & motivasi acak -> keyakinan dipotong

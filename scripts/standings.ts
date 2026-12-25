@@ -10,7 +10,7 @@ export interface Row {
 
 const STOP = new Set(['fc', 'cf', 'afc', 'sc', 'ac', 'as', 'ss', 'ssc', 'us', 'rc', 'rcd', 'fk', 'sk', 'ud', 'cd', 'sv', 'vfb', 'vfl', 'tsg', 'fsv', 'bsc', 'ca', 'club', 'de', 'calcio', 'the']);
 export const tokens = (s: string): string[] =>
-  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ß/g, 'ss').replace(/&/g, ' and ')
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ß/g, 'ss').replace(/ı/g, 'i').replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/\butd\b/g, 'united').replace(/&/g, ' and ')
     .split(/[^a-z0-9]+/).filter(t => t && !STOP.has(t) && !/^\d+$/.test(t));
 
 /** 3 = nama identik, 2 = himpunan kata salah satunya termuat di yang lain, 1 = awalan kata cocok (Inter ~ Internazionale), 0 = beda. */

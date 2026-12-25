@@ -21,8 +21,13 @@ import { pickHeadline } from './headline.ts';
 import { buildContext, parseGroups, findGroup, isKnockoutRound, legKey, type GroupTable } from './context.ts';
 import { ctxHint, tableKnown, aiCtxCount, type AiCtx, type CtxHint } from './aiContext.ts';
 import { isSeniorMen } from './filter.ts';
+import { fetchEspn, teamResolver } from './espn.ts';
+import { downloadFd, espnOdds, fdOdds } from './freeData.ts';
+import { appendLog, buildRatings, loadFdRows, loadLog, marketLambdas, saveLog, type RatingBook } from './ratings.ts';
+import { addFixture, addDays } from './results.ts';
+import { anomalyFactor, detectAnomaly } from './anomaly.ts';
 import { marketElo } from './engine.ts';
-import type { Slot } from '../shared/types.ts';
+import type { MarketInfo, Slot } from '../shared/types.ts';
 
 const H = 3.6e6, DAY = 24 * H;
 /** Dua sesi per hari (WIB). Batas terakhir (06:00 atau 21:00) yang <= waktu eksekusi AKTUAL menentukan sesi (cron GitHub boleh telat).
@@ -69,7 +74,7 @@ export function buildTable(leagueId: number, pool: { official: Row[] | null; own
 }
 
 async function main() {
-  const now = Date.now(), w = computeWindow(now);
+  const now = Date.now() + Number(process.env.NOW_OFFSET_H ?? 0) * H, w = computeWindow(now); // NOW_OFFSET_H: hanya untuk uji (mis. 12 = pura-pura 12 jam lagi)
   const fwStart = w.early ? w.earlyStart : w.start, fwEnd = w.early ? w.earlyEnd : w.endAll; // jendela laga yang diprediksi run ini
   const win = { start: new Date(fwStart).toISOString(), end: new Date(fwEnd).toISOString() };
   const prevMeta = readJson<Metadata>(path.join(CFG.dataDir, 'metadata.json'));
@@ -81,7 +86,6 @@ async function main() {
 
   try { const n = pruneCache(CFG.cacheDir, CFG.cachePruneDays); if (n) console.log(`[cache] ${n} file lama dihapus`); } catch {}
   const keys = readApiKeys(); // FOOTBALL_API_KEY (+ _2.._5 / FOOTBALL_API_KEYS): dipakai berurutan, pindah otomatis saat kuota habis
-  if (!keys.length) return fail('FOOTBALL_API_KEY belum diisi di GitHub Secrets.');
   const usage = new ApiUsage(path.join(CFG.cacheDir, 'usage.json'), CFG.dailyRequestLimit, CFG.requestReserve);
   const api = new FootballApi(keys, usage);
   console.log(`[api] ${keys.length} key API-Football, batas total ${usage.limit} request/hari`);
@@ -89,19 +93,41 @@ async function main() {
   // 1) Fixture (2 request: tanggal WIB hari ini & besok, lalu difilter ke window)
   const fxRes = [await api.get('fixtures', { date: w.dateA, timezone: 'Asia/Jakarta' }, CFG.fixturesTtlH),
                  await api.get('fixtures', { date: w.dateB, timezone: 'Asia/Jakarta' }, CFG.fixturesTtlH)];
-  if (fxRes.every(r => r === null)) return fail('Football API gagal dan tidak ada cache valid. Prediksi lama dipertahankan.');
+  // 1b) v7: sumber tanpa kunci. ESPN = jadwal, hasil, dan odds; football-data.co.uk = hasil + odds banyak bandar.
+  const results = loadResults(CFG.resultsFile), lastBefore = results.lastDate, mlog = loadLog();
+  const back = Math.min(CFG.espnMaxBackDays, Math.max(2, results.lastDate ? Math.ceil((now - Date.parse(results.lastDate)) / DAY) : CFG.espnMaxBackDays));
+  const [espn, fd] = await Promise.all([
+    CFG.useEspn ? fetchEspn(now - back * DAY, fwEnd + DAY, teamResolver(mlog, results)).catch(() => null) : null,
+    CFG.useFd ? downloadFd(now).catch(() => null) : null]);
+  const apiDown = fxRes.every(r => r === null);
+  if (apiDown && !espn?.items.length) return fail('API-Football dan sumber cadangan ESPN sama-sama gagal. Prediksi lama dipertahankan.');
+  if (apiDown) console.warn('::warning::API-Football tidak bisa dipakai (cek status akun di dashboard-nya). Jadwal & hasil memakai ESPN.');
   const seen = new Set<number>();
-  const fixtures = fxRes.flatMap(r => r?.data ?? []).filter((f: any) => {
+  const fixtures = (apiDown ? espn!.items.map(x => x.f) : fxRes.flatMap(r => r?.data ?? [])).filter((f: any) => {
     if (seen.has(f.fixture.id)) return false; seen.add(f.fixture.id);
     const t = f.fixture.timestamp * 1000;
-    return t >= fwStart && t <= fwEnd && f.fixture.status.short === 'NS' && (CFG.allLeagues || CFG.leagues.includes(f.league.id)) && isSeniorMen(f);
+    return t >= fwStart && t <= fwEnd && f.fixture.status.short === 'NS' && (apiDown || CFG.allLeagues || CFG.leagues.includes(f.league.id)) && isSeniorMen(f);
   });
   console.log(`Window ${win.start} → ${win.end}: ${fixtures.length} pertandingan`);
 
   // 2) Kumpulkan hasil pertandingan selesai -> klasemen buatan sendiri (data/results.json, 1 request/hari)
-  const results = loadResults(CFG.resultsFile), lastBefore = results.lastDate;
   // Sesi malam melewati pengumpulan hasil (sudah dilakukan sesi pagi; hemat kuota)
-  const col = w.slot === 'pagi' ? await collectResults(api, results, w.dateA) : { added: 0, days: 0, stoppedEarly: false };
+  const col = !apiDown && w.slot === 'pagi' ? await collectResults(api, results, w.dateA) : { added: 0, days: 0, stoppedEarly: false };
+  if (apiDown) { // tanpa kuota: kumpulkan semua laga selesai sejak data terakhir (menutup hari-hari yang bolong)
+    for (const f of espn!.items.map(x => x.f).filter(f => ['FT', 'AET', 'PEN'].includes(f.fixture.status.short) && isSeniorMen(f)).sort((a, b) => a.fixture.timestamp - b.fixture.timestamp)) if (addFixture(results, f)) col.added++;
+    const y = addDays(w.dateA, -1); if (!results.lastDate || results.lastDate < y) results.lastDate = y; col.days = back;
+  }
+  // v7: catatan laga untuk rating. Odds laga itu diambil dari prediksi yang tersimpan (atau ESPN bila masih ada).
+  let book: RatingBook | null = null;
+  if (CFG.useRatings) try {
+    const ml = new Map<number, [number, number]>(), put = (id: number, m?: { home: number; draw: number; away: number; over25?: number } | null) => { if (m) ml.set(id, marketLambdas([m.home, m.draw, m.away], m.over25)); };
+    const want = new Set((results.fresh ?? []).map((f: any) => f.fixture.id)); for (const x of espn?.items ?? []) if (want.has(x.f.fixture.id)) put(x.f.fixture.id, x.mk);
+    const hd = path.join(CFG.dataDir, 'history'); if (want.size) for (const f of fs.readdirSync(hd).filter(f => /^\d{4}.*\.json$/.test(f)).sort().slice(-90)) for (const p of readJson<PredictionsFile>(path.join(hd, f))?.matches ?? []) if (want.has(p.id)) put(p.id, p.market);
+    if (appendLog(mlog, results.fresh ?? [], id => ml.get(id))) saveLog(mlog);
+    book = buildRatings(loadFdRows(CFG.fdCsvDir, fd?.csv), mlog);
+    console.log(`[rating] ${book.stream.length} laga dipelajari, ${book.r.leagues.size} liga`);
+  } catch (e) { console.warn('[rating] gagal, memakai rumus lama:', (e as Error).message); }
+  const ratingOf = (f: any) => book?.r.predict(f.league.id, book.key(f.league.id, f.teams.home.id, f.teams.home.name), book.key(f.league.id, f.teams.away.id, f.teams.away.name), CFG.neutralLeagues.has(f.league.id)) ?? null;
   if (results.lastDate !== lastBefore || col.added) saveResults(CFG.resultsFile, results);
   console.log(`Hasil: +${col.added} laga dari ${col.days} hari (terakhir ${results.lastDate ?? '-'})${col.stoppedEarly ? ' [berhenti: API menolak/gagal]' : ''}`);
   // 2b) Rekam jejak: nilai prediksi lama vs hasil sebenarnya, tuning otomatis tau & bobot pasar (public/data/calibration.json)
@@ -112,7 +138,7 @@ async function main() {
   const groups = new Map<string, any[]>();
   for (const f of fixtures) { const k = `${f.league.id}:${f.league.season}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(f); }
   const order = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
-  const eloByLeague = new Map<string, Map<number, number>>(); let eloClubs: Awaited<ReturnType<typeof fetchClubElo>> = null, eloNations: typeof eloClubs = null, eloLoaded = { c: false, n: false };
+  const eloByLeague = new Map<string, Map<number, number>>(); let eloClubs: Awaited<ReturnType<typeof fetchClubElo>> = null, eloNations: Awaited<ReturnType<typeof fetchClubElo>> = null, eloLoaded = { c: false, n: false };
   const tablePool = new Map<string, { official: Row[] | null; own: Row[] }>(); const rowsByLeague = new Map<string, Map<number, Row>>(); const avgByLeague = new Map<string, ReturnType<typeof leagueAverages>>();
   const fdKey = process.env.FOOTBALL_DATA_KEY, gKey = process.env.GEMINI_API_KEY; let aiCalls = 0, apiStandingsCalls = 0, groupCalls = 0; const groupsByLeague = new Map<string, GroupTable[]>();
   for (const [k, fxs] of order) {
@@ -171,7 +197,7 @@ async function main() {
     const hr = rows?.get(f.teams.home.id), ar = rows?.get(f.teams.away.id), em = eloByLeague.get(k);
     const eh = em?.get(f.teams.home.id), ea = em?.get(f.teams.away.id);
     const elo = eh && ea ? { home: eh, away: ea, neutral: CFG.neutralLeagues.has(f.league.id) } : null;
-    if (!(hr && ar) && !elo) { skipped++; nodata.push(f); continue; } // tidak ada klasemen maupun Elo => hanya boleh diprediksi dari odds pasar (di bawah), tidak pernah dikarang
+    if (!(hr && ar) && !elo && !((ratingOf(f)?.n ?? 0) >= 3)) { skipped++; nodata.push(f); continue; } // tidak ada klasemen maupun Elo => hanya boleh diprediksi dari odds pasar (di bawah), tidak pernah dikarang
     cand.push({ f, hr: hr && ar ? hr : null, ar: hr && ar ? ar : null, elo, table: hr && ar ? buildTable(f.league.id, tablePool.get(k), hr, ar) : null });
   }
   // 3b) Cedera/skorsing/skuad: API-Football injuries + Gemini berita (opsional, gagal => lanjut tanpa penyesuaian)
@@ -179,7 +205,12 @@ async function main() {
   const ctxHints = new Map<number, CtxHint>(cand.map(c => [c.f.fixture.id, ctxHint(c.f, ctxFor(c.f, undefined, c.table), c.table, hasLeg1(c.f))]));
   const abs = cand.length ? await collectAbsences(api, cand.map(c => c.f), [w.dateA, w.dateB], gKey, ctxHints) : { map: new Map(), nApi: 0, nAi: 0, error: undefined as string | undefined, ctx: new Map<number, AiCtx>(), nCtx: 0 };
   // 3c) Odds pasar (sinyal statistik). Gagal/kuota habis => laga diprediksi tanpa pasar.
-  const mkt = cand.length ? await collectOdds(api, cand.map(c => c.f)) : { map: new Map(), requested: 0 };
+  // v7: odds tanpa kuota dulu (ESPN lalu football-data.co.uk); API-Football hanya untuk sisanya.
+  const pre = new Map<number, MarketInfo>(), nE = espn ? espnOdds(fixtures, espn.items, pre) : 0, nF = fd ? fdOdds(fixtures, fd.fixtures, pre) : 0;
+  console.log(`[odds] tanpa kuota: ESPN ${nE}, football-data ${nF} dari ${fixtures.length} laga`);
+  const mkt = cand.length ? await collectOdds(api, cand.map(c => c.f), CFG.oddsMaxRequests, pre) : { map: pre, requested: 0 };
+  // odds pertama yang pernah kita catat = pembanding pergerakan (bila sumbernya sama dan tidak memberi odds pembukaan)
+  for (const p of readJson<PredictionsFile>(path.join(CFG.dataDir, 'predictions.json'))?.matches ?? []) { const m = mkt.map.get(p.id); if (m && !m.open && p.market && p.market.src === m.src) m.open = p.market.open ?? { home: p.market.home, draw: p.market.draw, away: p.market.away }; }
   // 3d) Laga tanpa klasemen/Elo (mis. liga kecil, klub Afrika): bila odds pasar ada, prediksi dari odds saja (ditandai 'Pasar', keyakinan dipotong).
   //     Liga prioritas (DEFAULT_LEAGUES) didahulukan, lalu jam kickoff; memakai sisa kuota odds.
   if (nodata.length && CFG.useOdds) {
@@ -194,7 +225,11 @@ async function main() {
   }
   for (const c of cand) {
     if (c.hr && c.ar) { bySrc[c.hr.source]++; bySrc[c.ar.source]++; } else if (c.elo?.fromMarket) bySrc.market += 2; else bySrc.elo += 2;
-    preds.push(buildPrediction(c.f, c.hr, c.ar, avgByLeague.get(`${c.f.league.id}:${c.f.league.season}`)!, c.elo, abs.map.get(c.f.fixture.id), { market: mkt.map.get(c.f.fixture.id), marketW: cal.marketW, tau: cal.tau, table: c.table, ctx: ctxFor(c.f, abs.ctx.get(c.f.fixture.id), c.table) }));
+    preds.push(buildPrediction(c.f, c.hr, c.ar, avgByLeague.get(`${c.f.league.id}:${c.f.league.season}`)!, c.elo, abs.map.get(c.f.fixture.id), { market: mkt.map.get(c.f.fixture.id), marketW: cal.marketW, tau: cal.tau, table: c.table, rating: c.elo?.fromMarket ? null : ratingOf(c.f), ctx: ctxFor(c.f, abs.ctx.get(c.f.fixture.id), c.table) }));
+  }
+  for (const p of preds) { // v7: anomali pasar -> keyakinan dipotong & tidak masuk Pick Terkuat
+    p.anomaly = detectAnomaly(p); if (!p.anomaly) continue;
+    p.confidence = Math.round(p.confidence * anomalyFactor(p.anomaly)); p.confidenceLevel = p.confidence >= 50 ? 'high' : p.confidence >= 30 ? 'medium' : 'low';
   }
   for (const p of preds) { p.slot = slotOfTs(p.timestamp); if (w.slot === 'pagi' && p.slot === 'malam') p.preview = true; p.headline = pickHeadline(p, CFG.headlineMinP); }
   preds.sort((a, b) => a.timestamp - b.timestamp);
@@ -215,8 +250,8 @@ async function main() {
     if (prev && Date.parse(prev.window?.start) >= w.dayStart - 1000 && Date.parse(prev.window?.start) < w.start) kept = prev.matches.filter(m => m.timestamp * 1000 >= w.dayStart && m.timestamp * 1000 < w.start);
   } else kept = (prev?.matches ?? []).filter(m => !newIds.has(m.id) && m.timestamp * 1000 >= w.start && m.timestamp * 1000 <= now);
   const all = [...kept, ...preds].sort((a, b) => a.timestamp - b.timestamp);
-  const fullStart = w.early ? Math.min(fwStart, Date.parse(prev?.window?.start) || fwStart) : kept.length && w.slot === 'malam' ? w.dayStart : w.start;
-  const fullEnd = w.early ? Math.max(fwEnd, Date.parse(prev?.window?.end) || fwEnd) : Date.parse(win.end);
+  const fullStart = w.early ? Math.min(fwStart, Date.parse(prev?.window?.start ?? '') || fwStart) : kept.length && w.slot === 'malam' ? w.dayStart : w.start;
+  const fullEnd = w.early ? Math.max(fwEnd, Date.parse(prev?.window?.end ?? '') || fwEnd) : Date.parse(win.end);
   const fullWin = { start: new Date(fullStart).toISOString(), end: new Date(fullEnd).toISOString() };
   const out: PredictionsFile = { version: 1, generatedAt: new Date(now).toISOString(), window: fullWin, slot: w.early ? 'pagi' : w.slot,
     ai: { used: ai.used, model: ai.model, summarized: ai.summarized }, api: { used: usage.used, limit: usage.limit }, matches: all };
@@ -224,11 +259,11 @@ async function main() {
   writeAtomic(path.join(CFG.dataDir, 'history'), w.early ? `${w.dateDay}-dini.json` : w.slot === 'pagi' ? `${w.dateDay}.json` : `${w.dateDay}-malam.json`, { ...out, matches: preds }); // history hanya laga run ini (evaluate memakai versi terbaru per laga)
   const aiSigs = [...abs.ctx.values()].reduce((a, c) => a + aiCtxCount(c), 0), aiMatches = [...abs.ctx.values()].filter(c => aiCtxCount(c) > 0).length;
   const meta: Metadata = { status: skipped && !preds.length && fixtures.length ? 'partial' : 'ok',
-    message: `${preds.length} prediksi dibuat, ${skipped} dilewati (tanpa klasemen/Elo). Sumber tim: resmi ${bySrc.official}, hasil sendiri ${bySrc.own}, AI ${bySrc.ai}, Elo-saja ${bySrc.elo}, odds-saja ${bySrc.market}. Absen: AI ${abs.nAi} laga, API ${abs.nApi} laga. Pasar: ${mkt.map.size} laga. Konteks AI: ${aiMatches} laga bersinyal dari ${abs.nCtx} diperiksa. Kalibrasi: ${cal.n} laga dinilai, tau ${cal.tau}, bobot pasar ${cal.marketW}.`,
+    message: `${apiDown ? 'Sumber: ESPN + football-data.co.uk (API-Football ditolak). ' : ''}${preds.length} prediksi dibuat, ${skipped} dilewati (tanpa klasemen/Elo). Sumber tim: resmi ${bySrc.official}, hasil sendiri ${bySrc.own}, AI ${bySrc.ai}, Elo-saja ${bySrc.elo}, odds-saja ${bySrc.market}. Absen: AI ${abs.nAi} laga, API ${abs.nApi} laga. Pasar: ${mkt.map.size} laga. Konteks AI: ${aiMatches} laga bersinyal dari ${abs.nCtx} diperiksa. Anomali: ${preds.filter(p => p.anomaly).length} laga. Kalibrasi: ${cal.n} laga dinilai, tau ${cal.tau}, bobot pasar ${cal.marketW}.`,
     generatedAt: out.generatedAt, attemptedAt: out.generatedAt, window: win,
     counts: { fixtures: fixtures.length, predicted: preds.length, skippedNoStandings: skipped },
     dataSources: { ...bySrc, resultsCollected: col.added, resultsLastDate: results.lastDate },
-    api: { used: usage.used, limit: usage.limit, fixturesSource: fxRes.map(r => r?.source ?? 'none').join('+') },
+    api: { used: usage.used, limit: usage.limit, fixturesSource: apiDown ? 'espn' : fxRes.map(r => r?.source ?? 'none').join('+') },
     absences: { api: abs.nApi, ai: abs.nAi, error: abs.error }, aiContext: { checked: abs.nCtx, matches: aiMatches, signals: aiSigs },
     market: { matched: mkt.map.size, requested: mkt.requested }, calibration: { n: cal.n, tau: cal.tau, marketW: cal.marketW },
     gemini: { used: ai.used, model: ai.model, summarized: ai.summarized, opinions: op.done, opinionAgree: op.agree, error: ai.error ?? op.error } };

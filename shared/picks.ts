@@ -19,6 +19,27 @@ export interface PickOpt {
 }
 
 export const MIN_P = 0.6;
+
+/** ===== v7: PICK TERKUAT =====
+ * Satu tebakan per laga dengan peluang tertinggi dari: menang, menang-atau-seri, Over 1.5, Under 3.5.
+ * Uji 8.494 laga terakhir di backtest (memakai odds): tingkat S (>= 90%) benar 93%, tingkat A (85-90%) benar 89%.
+ * S hanya untuk laga ber-odds: tanpa odds, pick >= 90% di riwayat situs cuma benar 85-89% (sampel kecil), jadi diturunkan ke A.
+ * Laga beranomali tidak pernah masuk. Tidak ada tebakan yang pasti: S tetap meleset kira-kira 1 dari 14. */
+export const STRONG_A = 0.85, STRONG_S = 0.9;
+export interface StrongPick { tier: 'S' | 'A'; kind: 'win' | 'dc' | 'o15' | 'u35'; label: string; p: number; side?: '1' | '2' }
+export function strongPick(p: Pick<Prediction, 'probs' | 'home' | 'away' | 'ou' | 'anomaly' | 'market'>): StrongPick | undefined {
+  if (p.anomaly) return undefined;
+  const { home: h, draw: d, away: a } = p.probs, side = h >= a ? '1' as const : '2' as const, name = side === '1' ? p.home.name : p.away.name, w = Math.max(h, a);
+  const line = (l: number) => p.ou?.find(x => x.line === l), c: Omit<StrongPick, 'tier'>[] = [];
+  if (w >= STRONG_S) c.push({ kind: 'win', label: `${name} menang`, p: w, side }); // sudah sangat kuat sebagai menang -> tidak perlu dilunakkan jadi menang/seri
+  else c.push({ kind: 'dc', label: `${name} menang atau seri`, p: w + d, side });
+  const o = line(1.5), u = line(3.5); if (o) c.push({ kind: 'o15', label: 'Over 1.5 gol', p: o.over }); if (u) c.push({ kind: 'u35', label: 'Under 3.5 gol', p: u.under });
+  const b = c.reduce((x, y) => (y.p > x.p ? y : x)), q = Math.round(b.p * 1000) / 1000;
+  return q >= STRONG_A ? { ...b, p: q, tier: q >= STRONG_S && p.market ? 'S' : 'A' } : undefined;
+}
+export function strongHit(s: StrongPick, [hg, ag]: [number, number]): boolean {
+  const d = s.side === '2' ? ag - hg : hg - ag; return s.kind === 'win' ? d > 0 : s.kind === 'dc' ? d >= 0 : s.kind === 'o15' ? hg + ag >= 2 : hg + ag <= 3;
+}
 const fmt = (l: number) => (l > 0 ? `+${l}` : `${l}`);
 const short = (n: string) => (n.length > 14 ? n.slice(0, 13) + '…' : n);
 /** Porsi kemenangan handicap: menang 1, setengah menang .75, push .5, setengah kalah .25, kalah 0 */

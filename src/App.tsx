@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Prediction, PredictionsFile, Metadata, Calibration, MarketTotal, HistRow, HitStat } from '../shared/types.ts';
-import { pickOptions, hdpPick } from '../shared/picks.ts';
+import { pickOptions, hdpPick, strongPick, STRONG_A } from '../shared/picks.ts';
 import './picks.css';
 
 const base = import.meta.env.BASE_URL;
@@ -150,6 +150,7 @@ function Card({ p }: { p: Prediction }) {
   return (
     <article className="card">
       <header><span>{p.league.name}{p.league.country ? ` · ${p.league.country}` : ''}</span><span>{time(p.kickoff)}</span></header>
+      {p.anomaly && <div className={`anom ${p.anomaly.level}`}>{p.anomaly.level === 'tinggi' ? '🚨 Anomali pasar tinggi' : '⚠️ Anomali pasar'} · {p.anomaly.why.join(' · ')}. <small>Pola angka, bukan bukti pengaturan skor. Sebaiknya dilewati.</small></div>}
       {p.preview && <div className="prev" title="Dibuat sesi pagi. Dihitung ulang otomatis jam 21:00 WIB dengan odds & berita terbaru.">⏳ Pratinjau · diperbarui 21:00 WIB</div>}
       <div className="teams">
         <div>{p.home.logo && <img src={p.home.logo} alt="" loading="lazy" />}<b>{p.home.name}</b><small>#{p.home.rank ?? '-'} <Form f={p.home.form} /><Src s={p.home.dataSource} /></small></div>
@@ -251,6 +252,9 @@ export default function App() {
   }, []);
   const matches = data?.matches ?? [];
   const inSesi = useMemo(() => matches.filter(m => sesi === 'all' || slotOf(m) === sesi), [matches, sesi]);
+  // v7: Pick Terkuat dari SEMUA laga yang belum mulai (bukan hanya beranda); laga beranomali tidak masuk
+  const strong = useMemo(() => inSesi.filter(m => m.timestamp * 1000 > Date.now()).flatMap(m => { const s = strongPick(m); return s ? [{ m, s }] : []; }).sort((a, b) => b.s.p - a.s.p).slice(0, 12), [inSesi]);
+  const anom = useMemo(() => inSesi.filter(m => m.anomaly && m.timestamp * 1000 > Date.now()), [inSesi]);
   // Menu liga lengkap: semua liga yang punya laga pada hari itu (+ jumlah laga), urut jumlah laga lalu nama
   const leagues = useMemo(() => {
     const c = new Map<string, number>(); for (const m of inSesi) c.set(m.league.name, (c.get(m.league.name) ?? 0) + 1);
@@ -266,7 +270,7 @@ export default function App() {
     return [...high, ...rank(inSesi.filter(m => m.confidenceLevel !== 'high')).slice(0, MIN_SHOWN - high.length)];
   }, [inSesi]);
   // Rekomendasi pick: per laga yang belum mulai, 1X2 + pilihan lain yang cukup tegas (HDP -/+, Over/Under, BTTS), diurut ketegasan
-  const recs = useMemo(() => top.filter(m => m.timestamp * 1000 > Date.now()).map(m => {
+  const recs = useMemo(() => top.filter(m => !m.anomaly && m.timestamp * 1000 > Date.now()).map(m => {
     const o = pickOptions(m), opts = [o.main, ...o.others.filter(x => x.strong)];
     return { m, opts, s: Math.max(...opts.map(x => x.strength)) };
   }).sort((a, b) => b.s - a.s), [top]);
@@ -285,7 +289,7 @@ export default function App() {
   return (
     <main>
       <h1>⚽ Prediksi Bola Statistik</h1>
-      <p className="sub">Model Poisson + Dixon-Coles + Elo, digabung probabilitas pasar dan dikalibrasi dari rekam jejak. 100% gratis.</p>
+      <p className="sub">Rating serang/bertahan + Poisson + Elo, digabung probabilitas pasar dan dikalibrasi dari rekam jejak. 100% gratis.</p>
       {meta?.status === 'failed' && <div className="warn">Update terakhir gagal ({meta.message}). Menampilkan prediksi terakhir yang berhasil.</div>}
       {err && <div className="warn">Belum ada data prediksi ({err}). Jalankan workflow “Daily Predictions” di GitHub Actions.</div>}
       {data && <p className="sub">Laga {time(data.window.start)} → {time(data.window.end)} · diperbarui {time(data.generatedAt)} · update otomatis 05:30 (laga 06:00–08:00), 07:10 (laga sampai sore) & 21:00 WIB (laga malam–dini) · AI: {data.ai.used ? `${data.ai.summarized} ringkasan (${data.ai.model})` : 'tidak aktif'}</p>}
@@ -308,6 +312,17 @@ export default function App() {
       </div>
       {data && !shown.length && <p className="sub">Tidak ada pertandingan pada pilihan ini{q ? ' (sesuai pencarian)' : ''}.</p>}
       <div className="tabs"><button className={tab === 'formula' ? 'on' : ''} onClick={() => setTab('formula')}>📊 Prediksi Rumus</button><button className={tab === 'ai' ? 'on' : ''} onClick={() => setTab('ai')}>🤖 Opini AI</button></div>
+      {isHome && tab === 'formula' && !!strong.length && <>
+        <h2 className="sec">💎 Pick Terkuat <small>(peluang ≥ {pct(STRONG_A)} · {strong.length} laga)</small></h2>
+        <p className="sub">Uji 8.494 laga lama: tingkat S benar 93%, tingkat A benar 89%.{cal?.strong && cal.strong.S.n + cal.strong.A.n > 0 ? ` Di situs ini sejak rumus v7: S ${tot(cal.strong.S)}, A ${tot(cal.strong.A)}.` : ' Rekam jejak di situs ini mulai terisi setelah laga selesai.'} Tetap bisa meleset.</p>
+        <div className="recs">{strong.map(({ m, s }) => <div key={m.id} className="rec">
+          <span className="rt">{m.home.name} vs {m.away.name}<small>{m.league.name} · {time(m.kickoff)}</small></span>
+          <div className="ropts"><span className={`ro strong ${s.tier}`}><em>{s.tier}</em> <b>{s.label}</b> <i>{pct(s.p)}</i></span></div>
+        </div>)}</div>
+      </>}
+      {isHome && tab === 'formula' && !!anom.length && <details className="track"><summary><b>⚠️ Laga beranomali</b> · {anom.length} laga sebaiknya dilewati</summary>
+        {anom.map(m => <p key={m.id}><b>{m.home.name} vs {m.away.name}</b> <small>({m.league.name})</small><br />{m.anomaly!.why.join(' · ')}</p>)}
+        <p><small>Yang dideteksi hanya pergerakan odds dan selisih penilaian yang tidak biasa. Penyebabnya bisa cedera, rotasi, atau cuaca; ini bukan tuduhan pengaturan skor.</small></p></details>}
       {isHome && tab === 'formula' && !!recs.length && <>
         <h2 className="sec">🎯 Rekomendasi pick <small>(1X2, HDP -/+, Over/Under, BTTS · laga yang belum mulai)</small></h2>
         <div className="recs">{recs.map(({ m, opts }) => <div key={m.id} className="rec">
