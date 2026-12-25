@@ -80,14 +80,20 @@ export function teamResolver(log: MatchLog, results: { leagues: Record<string, R
     learn(lid: number, names: string[]) { const k = known.get(lid); if (k) for (const [n, t] of mapNames([...new Set(names)], [...k.keys()], 2)) memo.set(`${lid}|${n}`, k.get(t)!); } };
 }
 
-const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, '');
+/** ESPN menolak rentang tanggal (HTTP 400) tetapi menerima satu bulan penuh (YYYYMM): satu permintaan per bulan yang tersentuh. */
+export function monthsOf(from: number, to: number): string[] {
+  const o: string[] = [], d = new Date(from); for (let y = d.getUTCFullYear(), m = d.getUTCMonth(); Date.UTC(y, m, 1) <= to; m === 11 ? (y++, m = 0) : m++) o.push(`${y}${String(m + 1).padStart(2, '0')}`); return o;
+}
 /** Ambil semua liga untuk rentang waktu [from, to] (ms). Liga yang ditolak ESPN dilewati. */
 export async function fetchEspn(from: number, to: number, res: ReturnType<typeof teamResolver>, get: typeof fetch = fetch) {
-  const out: { f: any; mk: MarketInfo | null }[] = [], ok: string[] = [], bad: string[] = [], queue = Object.keys(ESPN_LEAGUES).filter(s => CFG.allLeagues || CFG.leagues.includes(ESPN_LEAGUES[s][0]) || ['aff.championship', 'afc.asian.cup'].includes(s));
+  const out: { f: any; mk: MarketInfo | null }[] = [], ok: string[] = [], bad: string[] = [], months = monthsOf(from, to), queue = Object.keys(ESPN_LEAGUES).filter(s => CFG.allLeagues || CFG.leagues.includes(ESPN_LEAGUES[s][0]) || ['aff.championship', 'afc.asian.cup'].includes(s));
   const one = async (slug: string) => {
     try {
-      const r = await get(`${BASE}/${slug}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=500`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const ev: any[] = (await r.json())?.events ?? [], nm = (e: any) => (e?.competitions?.[0]?.competitors ?? []).map((x: any) => x?.team?.displayName).filter(Boolean);
+      const ev: any[] = [], nm = (e: any) => (e?.competitions?.[0]?.competitors ?? []).map((x: any) => x?.team?.displayName).filter(Boolean);
+      for (const mo of months) {
+        const r = await get(`${BASE}/${slug}/scoreboard?dates=${mo}&limit=500`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        for (const e of (await r.json())?.events ?? []) { const t = Date.parse(e?.date); if (t >= from && t <= to) ev.push(e); }
+      }
       res.learn(ESPN_LEAGUES[slug][0], ev.flatMap(nm));
       for (const e of ev) { const x = toFixture(e, slug, res.idOf); if (x) out.push(x); } ok.push(slug);
     } catch (e) { bad.push(`${slug}(${(e as Error).message})`); }

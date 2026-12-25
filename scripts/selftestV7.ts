@@ -1,7 +1,7 @@
 /** Tes v7: sumber ESPN, football-data, rating, anomali, Pick Terkuat, dan satu putaran run.ts penuh saat API-Football mati. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { american, parseEspnOdds, toOver25, toFixture, teamResolver, TEAM_OFFSET, EV_OFFSET } from './espn.ts';
+import { monthsOf, american, parseEspnOdds, toOver25, toFixture, teamResolver, TEAM_OFFSET, EV_OFFSET } from './espn.ts';
 import { mapNames, marketLambdas, parseFdCsv, Ratings, buildRatings, appendLog } from './ratings.ts';
 import { espnOdds, fdOdds } from './freeData.ts';
 import { detectAnomaly } from './anomaly.ts';
@@ -16,6 +16,7 @@ const mkOdds = (o: string[], c: string[], line = 'o2.5') => [{ moneyline: { home
 const m1 = parseEspnOdds(mkOdds(['+225', '+255', '+105'], ['+205', '+250', '+115']))!; near(m1.home + m1.draw + m1.away, 1, 0.003); assert(m1.open && m1.home > m1.open.home, 'odds kandang mengecil -> peluang naik'); near(m1.over25!, 0.505, 0.02);
 assert(parseEspnOdds([]) === null && parseEspnOdds([{ moneyline: {} }]) === null); assert(toOver25(3.5, 0.5) > 0.65 && toOver25(1.5, 0.7) < 0.55, 'garis lain dikonversi');
 const [lh, la] = marketLambdas([0.6, 0.23, 0.17], 0.55), s = matrixStats(scoreMatrix(lh, la)); near(s.ph, 0.6, 0.03); near(s.o25, 0.55, 0.05);
+assert.deepEqual(monthsOf(Date.UTC(2026, 10, 30), Date.UTC(2027, 0, 2)), ['202611', '202612', '202701']);
 // nama: ketat
 const mp = mapNames(['Manchester City', 'Manchester United', 'Dundee Utd', 'Real Madrid'], ['Man City', 'Man United', 'Dundee', 'Dundee United', 'Real Sociedad']);
 assert.equal(mp.get('Manchester City'), 'Man City'); assert.equal(mp.get('Manchester United'), 'Man United'); assert.equal(mp.get('Dundee Utd'), 'Dundee United'); assert(!mp.has('Real Madrid'), 'Real Madrid bukan Real Sociedad');
