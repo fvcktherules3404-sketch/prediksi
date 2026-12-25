@@ -38,7 +38,8 @@ export const CFG = {
   geminiBatchSize: 12, geminiMaxCalls: 8, // ringkasan AI untuk SEMUA laga (maks 96)
   useInjuries: env.USE_INJURIES !== 'false',  // endpoint injuries API-Football (1 request/tanggal)
   useNews: env.GEMINI_NEWS !== 'false',        // Gemini + Google Search: cedera/skorsing/susunan
-  newsBatchSize: 5, newsMaxCalls: 4, newsTtlH: 6,
+  light: env.LIGHT === 'true', // update ringan (sore/malam): odds & hitungan baru, berita & opini AI dipakai ulang supaya kuota Tavily aman
+  newsBatchSize: 5, newsMaxCalls: env.LIGHT === 'true' ? 0 : 4, newsTtlH: 6,
   dataDir: 'public/data', cacheDir: 'data/cache', resultsFile: 'data/results.json',
   // --- Sumber klasemen (prioritas: resmi football-data.org > API-Football standings (opsional) > hasil sendiri > Gemini) ---
   footballDataBase: 'https://api.football-data.org/v4', fdTtlH: 20,
@@ -53,7 +54,10 @@ export const CFG = {
   minOwnGames: 3,                                    // tim dengan hasil sendiri < ini dianggap "tipis" -> boleh dibantu Gemini
   geminiStandings: env.GEMINI_STANDINGS !== 'false', geminiStandingsMaxCalls: 4,
   // --- Opini kedua AI (Gemini + Google Search memprediksi mandiri, dibandingkan dengan pick rumus) ---
-  useAiOpinion: env.AI_OPINION !== 'false', opinionBatchSize: 5, opinionMaxCalls: 4, opinionTtlH: 6,
+  useAiOpinion: env.AI_OPINION !== 'false', opinionBatchSize: 5, opinionMaxCalls: env.LIGHT === 'true' ? 0 : 4, opinionTtlH: env.LIGHT === 'true' ? 24 : 6,
+  // v8: AI ikut menentukan peluang. Suara AI = pengali exp(k) pada hasil pilihannya. k dipelajari terus oleh evaluate.ts dari laga yang sudah selesai.
+  // Titik awal dari 511 laga: ber-odds terbaik 0; tanpa odds terbaik 0,3 (hanya 128 laga, jadi dimulai 0,12). aiPriorN = seberapa kuat titik awal dipegang.
+  aiVote: env.AI_VOTE !== 'false', aiPriorK: { odds: 0, none: 0.12 }, aiPriorN: 150, aiMaxK: 0.6,
   // --- Elo (ClubElo untuk klub, eloratings.net untuk tim nasional) ---
   useElo: env.USE_ELO !== 'false', eloTtlH: 20,
   eloShrinkK: 30,           // (backtest: 8 -> 30) bobot klasemen = laga/(laga+K); sisanya Elo. Tanpa klasemen -> 100% Elo

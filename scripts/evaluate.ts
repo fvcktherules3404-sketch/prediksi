@@ -149,8 +149,23 @@ export function summarize(samples: Sample[], now = new Date()): Calibration {
       hdp: hit(samples.filter(s => s.aiHdp).map(s => ahResult(s.aiHdp!.side === '1' ? s.goals[0] - s.goals[1] : s.goals[1] - s.goals[0], s.aiHdp!.line)).filter(r => r !== 0).map(r => r === 1)) },
     market: { n: mk.length, llModel: r4(llAt(0)), llMarket: r4(llAt(1)), llBlend: r4(llAt(marketW)), bestW: bestW === null ? null : r4(bestW) },
     tuning: { tauRaw: r4(tauRaw), tau: r4(tau)!, marketW: r4(marketW)!, note }, recent, totals, history, aiTotals: aiB.totals, aiHistory: aiB.history,
+    aiLearn: learnAi(samples),
     strong: { S: strongTot(samples, 'S'), A: strongTot(samples, 'A'), engineN: samples.filter(s => s.engine === ENGINE).length, anomaly: total(samples.filter(s => s.anomaly).map(s => s.pick === s.out)) },
   };
+}
+
+/** v8: AI belajar. k = bobot suara AI yang meminimalkan log-loss pada laga selesai (peluang rumus SEBELUM suara AI), ditarik ke titik awal selama data masih sedikit. */
+export function learnAi(samples: Sample[]): NonNullable<Calibration['aiLearn']> {
+  const own = samples.filter(s => s.aiPick && s.engine === ENGINE), grid = range(0, CFG.aiMaxK, 0.05);
+  const fit = (S: Sample[], prior: number) => {
+    const loss = (k: number) => mean(S.map(s => { const w = (o: Out) => pOf(s.raw, o) * (o === s.aiPick ? Math.exp(k) : 1); return -Math.log(Math.max(w(s.out) / (w('1') + w('X') + w('2')), 1e-6)); }))!;
+    return { n: S.length, k: r4(S.length ? (prior * CFG.aiPriorN + argmin(grid, loss) * S.length) / (CFG.aiPriorN + S.length) : prior)! };
+  };
+  // pelajaran untuk prompt: di mana AI sering salah (semua laga berpick AI)
+  const A = samples.filter(s => s.aiPick), say = (t: string, xs: boolean[]) => (xs.length >= 25 ? `${t} benar ${Math.round(100 * xs.filter(Boolean).length / xs.length)}% dari ${xs.length}` : '');
+  const L = [say('pilih kandang', A.filter(s => s.aiPick === '1').map(s => s.out === '1')), say('pilih seri', A.filter(s => s.aiPick === 'X').map(s => s.out === 'X')), say('pilih tandang', A.filter(s => s.aiPick === '2').map(s => s.out === '2')),
+    say('over 2.5', A.filter(s => s.aiOu === 'over').map(s => s.goals[0] + s.goals[1] >= 3)), say('under 2.5', A.filter(s => s.aiOu === 'under').map(s => s.goals[0] + s.goals[1] < 3))].filter(Boolean);
+  return { odds: fit(own.filter(s => s.market), CFG.aiPriorK.odds), none: fit(own.filter(s => !s.market), CFG.aiPriorK.none), lesson: L.length ? `REKAM JEJAKMU SENDIRI (hasil nyata, pakai untuk mengoreksi kebiasaanmu; pilihan yang sering salah hanya dipakai bila SUMBER sangat mendukung): ${L.join('; ')}. ` : '' };
 }
 
 /** Skor 90 menit dari cache fixture (cadangan untuk laga yang selesai sebelum results.json menyimpan skor). */

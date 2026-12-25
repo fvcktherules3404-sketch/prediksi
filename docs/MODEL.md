@@ -127,3 +127,11 @@ Over/Under 2.5 praktis tidak berubah (57,2% -> 57,0%). `ratingK` dan bobot pasar
 **6. Sumber tanpa kunci.** ESPN (jadwal, hasil, odds pembukaan + terkini; bukan API resmi, bisa berubah) dan football-data.co.uk (hasil + odds). API-Football dipakai lebih dulu bila aktif. Sakelar: `USE_ESPN`, `USE_FD`, `USE_RATINGS` = `false`.
 
 **7. Kalibrasi otomatis** hanya memakai laga dari mesin dengan versi yang sama (`ENGINE` di `engine.ts`), supaya kesalahan rumus lama tidak ikut mengoreksi rumus baru.
+
+
+## v8: AI ikut menghitung dan belajar
+Uji pada 511 laga berpick AI (peluang v7 dihitung ulang tanpa mengintip masa depan): AI benar 58,1%, v7 63,0%. Saat berbeda (93 laga): AI 26%, v7 53%. Menaikkan peluang pilihan AI tidak membantu laga ber-odds (383 laga, terbaik k = 0); pada laga tanpa odds log-loss 0,9388 -> 0,9284 di k = 0,3 (hanya 128 laga, belum meyakinkan).
+
+Peluang hasil pilihan AI dikali `exp(k)` lalu dinormalkan. `k` dipelajari ulang tiap update dari laga selesai (`learnAi` di `evaluate.ts`), terpisah untuk laga ber-odds (awal 0) dan tanpa odds (awal 0,12), batas 0,6. Prompt AI juga memuat rekam jejaknya sendiri; efek ini **belum diuji**. Matikan: `AI_VOTE=false`.
+
+Update ringan 14:20, 17:20, 23:40 WIB (`LIGHT=true`) menyegarkan odds tanpa pencarian berita baru.

@@ -59,6 +59,8 @@ export interface Prediction {
   calib?:{ tau:number; marketW:number };
   /** v7: versi mesin; kalibrasi otomatis hanya memakai laga dari mesin yang sama */
   engine?:string;
+  /** v8: bobot suara AI yang dipakai di laga ini (tidak ada = AI tidak mengubah peluang) */
+  aiVote?:number;
   /** v7: jumlah laga minimum kedua tim yang sudah dipelajari rating */
   ratingN?:number;
   anomaly?:AnomalyInfo;
@@ -103,6 +105,8 @@ export interface Calibration {
   aiTotals?:TotalsSet;
   aiHistory?:HistRow[];
   /** v7: rekam jejak Pick Terkuat (tingkat A >= 85%, S >= 90%) & laga beranomali */
+  /** v8: bobot suara AI yang dipelajari + pelajaran untuk prompt AI */
+  aiLearn?:{ odds:{ k:number; n:number }; none:{ k:number; n:number }; lesson:string };
   strong?:{ S:MarketTotal; A:MarketTotal; engineN:number; anomaly:MarketTotal };
 }
 export interface TotalsSet { x12:MarketTotal; ou25:MarketTotal; btts:MarketTotal; hdp:MarketTotal; hdpPush:number; overall:MarketTotal; combo3:MarketTotal; combo4:MarketTotal }

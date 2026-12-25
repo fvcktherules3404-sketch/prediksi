@@ -225,6 +225,7 @@ function AiTrack({ c, onOpen }: { c: Calibration; onOpen: () => void }) {
   const o = c.ai.own, f = c.ai.formulaSame;
   if (!o || !o.n) return <div className="track"><b>Rekam jejak AI</b> — belum ada laga berpick AI yang selesai dinilai.</div>;
   return <div className="track"><b>Rekam jejak AI</b> · pick AI benar {acc(o.acc)} ({o.n} laga) · rumus pada laga yang sama {acc(f?.acc)} · Over/Under {acc(c.ai.ou25?.acc)} ({c.ai.ou25?.n ?? 0}) · BTTS {acc(c.ai.btts?.acc)} ({c.ai.btts?.n ?? 0}) · HDP menang {acc(c.ai.hdp?.acc)} ({c.ai.hdp?.n ?? 0}, push tidak dihitung). {o.n < 30 && <small>Sampel masih sangat kecil; jangan disimpulkan.</small>}
+    {c.aiLearn && <p><b>🧠 Bobot suara AI</b> · laga ber-odds {c.aiLearn.odds.k.toFixed(2)} ({c.aiLearn.odds.n} laga dipelajari) · tanpa odds {c.aiLearn.none.k.toFixed(2)} ({c.aiLearn.none.n}) <small>(0 = belum terbukti menambah akurasi, maks. 0,60; dihitung ulang tiap update)</small></p>}
     <div><button className="openhist" onClick={onOpen}>📜 Buka riwayat AI lengkap →</button></div></div>;
 }
 
@@ -333,7 +334,7 @@ export default function App() {
       </>}
       {isHome && tab === 'formula' && !!shown.length && <h2 className="sec">🔥 Laga teratas · keyakinan tinggi <small>({shown.length} dari {inSesi.length} laga · buka “☰ Semua liga” untuk liga lainnya)</small></h2>}
       {tab === 'formula' ? <div className="grid">{shown.map(m => <Card key={m.id} p={m} />)}</div> : <>
-        <p className="sub">Prediksi murni dari AI (Gemini + pencarian web). AI tidak diberi angka rumus dan tidak mengubah peluang di tab Prediksi Rumus. Hanya laga yang punya sumber web yang dianalisis ({shown.filter(m => m.aiOpinion).length} dari {shown.length} laga).</p>
+        <p className="sub">Prediksi murni dari AI (Gemini + pencarian web). AI tidak diberi angka rumus. Suaranya ikut dihitung di tab Prediksi Rumus dengan bobot yang dipelajari dari rekam jejaknya. Hanya laga yang punya sumber web yang dianalisis ({shown.filter(m => m.aiOpinion).length} dari {shown.length} laga).</p>
         {cal && <AiTrack c={cal} onOpen={() => { setHsrc('ai'); setView('riwayat'); window.scrollTo(0, 0); }} />}
         <div className="grid">{shown.filter(m => m.aiOpinion).map(m => <AiCard key={m.id} p={m} />)}</div>
         {!shown.some(m => m.aiOpinion) && <p className="sub">Belum ada opini AI pada pilihan ini.</p>}

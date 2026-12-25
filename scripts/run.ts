@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Prediction, PredictionsFile, Metadata } from '../shared/types.ts';
+import type { Calibration, Prediction, PredictionsFile, Metadata } from '../shared/types.ts';
 import { CFG } from './config.ts';
 import { ApiUsage } from './apiUsage.ts';
 import { hasSearch, tavilySummary } from './search.ts';
 import { FootballApi, readApiKeys } from './footballApi.ts';
 import { buildPrediction, leagueAverages } from './engine.ts';
-import { addAiSummaries, addAiOpinions } from './gemini.ts';
+import { addAiSummaries, addAiOpinions, applyOpinion } from './gemini.ts';
 import { loadResults, saveResults, collectResults, ownRows } from './results.ts';
 import { fdStandings } from './footballData.ts';
 import { collectAbsences } from './news.ts';
@@ -231,21 +231,32 @@ async function main() {
       cand.push({ f, hr: null, ar: null, elo: marketElo(mk, lg), table: null }); skipped--;
     }
   }
+  const remake = new Map<number, (v: { pick: '1' | 'X' | '2'; k: number }) => Prediction>();
   for (const c of cand) {
     if (c.hr && c.ar) { bySrc[c.hr.source]++; bySrc[c.ar.source]++; } else if (c.elo?.fromMarket) bySrc.market += 2; else bySrc.elo += 2;
-    preds.push(buildPrediction(c.f, c.hr, c.ar, avgByLeague.get(`${c.f.league.id}:${c.f.league.season}`)!, c.elo, abs.map.get(c.f.fixture.id), { market: mkt.map.get(c.f.fixture.id), marketW: cal.marketW, tau: cal.tau, table: c.table, rating: c.elo?.fromMarket ? null : ratingOf(c.f), ctx: ctxFor(c.f, abs.ctx.get(c.f.fixture.id), c.table) }));
+    const make = (vote: { pick: '1' | 'X' | '2'; k: number } | null = null) => buildPrediction(c.f, c.hr, c.ar, avgByLeague.get(`${c.f.league.id}:${c.f.league.season}`)!, c.elo, abs.map.get(c.f.fixture.id), { market: mkt.map.get(c.f.fixture.id), marketW: cal.marketW, tau: cal.tau, table: c.table, rating: c.elo?.fromMarket ? null : ratingOf(c.f), ctx: ctxFor(c.f, abs.ctx.get(c.f.fixture.id), c.table) , ai: vote });
+    const first = make(); preds.push(first); remake.set(first.id, make);
   }
-  for (const p of preds) { // v7: anomali pasar -> keyakinan dipotong & tidak masuk Pick Terkuat
-    p.anomaly = detectAnomaly(p); if (!p.anomaly) continue;
-    p.confidence = Math.round(p.confidence * anomalyFactor(p.anomaly)); p.confidenceLevel = p.confidence >= 50 ? 'high' : p.confidence >= 30 ? 'medium' : 'low';
-  }
-  for (const p of preds) { p.slot = slotOfTs(p.timestamp); if (nextDay || (w.slot === 'pagi' && p.slot === 'malam')) p.preview = true; p.headline = pickHeadline(p, CFG.headlineMinP); }
+  const finish = (p: Prediction) => { // v7: anomali pasar -> keyakinan dipotong & tidak masuk Pick Terkuat
+    p.anomaly = detectAnomaly(p);
+    if (p.anomaly) { p.confidence = Math.round(p.confidence * anomalyFactor(p.anomaly)); p.confidenceLevel = p.confidence >= 50 ? 'high' : p.confidence >= 30 ? 'medium' : 'low'; }
+    p.slot = slotOfTs(p.timestamp); if (nextDay || (w.slot === 'pagi' && p.slot === 'malam')) p.preview = true; p.headline = pickHeadline(p, CFG.headlineMinP);
+  };
+  preds.forEach(finish);
   preds.sort((a, b) => a.timestamp - b.timestamp);
 
   // 4) Gemini (opsional; gagal => tetap ada prediksi)
   const ai = preds.length ? await addAiSummaries(preds, process.env.GEMINI_API_KEY) : { used: false, model: CFG.geminiModel, summarized: 0, error: undefined };
 
-  const op = preds.length ? await addAiOpinions(preds, process.env.GEMINI_API_KEY) : { done: 0, agree: 0, error: undefined as string | undefined };
+  const learn = readJson<Calibration>(CFG.calibrationFile)?.aiLearn;
+  const op = preds.length ? await addAiOpinions(preds, process.env.GEMINI_API_KEY, CFG.geminiModel, learn?.lesson ?? '') : { done: 0, agree: 0, error: undefined as string | undefined };
+  // v8: suara AI ikut mengubah peluang, seluruh turunan (skor, O/U, HDP) dihitung ulang supaya konsisten
+  let voted = 0;
+  if (CFG.aiVote) preds.forEach((p, i) => {
+    const o = p.aiOpinion, k = o ? (p.market ? learn?.odds.k ?? CFG.aiPriorK.odds : learn?.none.k ?? CFG.aiPriorK.none) : 0; if (!o || !(k > 0)) return;
+    const q = remake.get(p.id)!({ pick: o.pick, k }); finish(q); q.aiSummary = p.aiSummary; q.aiVote = k; applyOpinion(q, o); preds[i] = q; voted++;
+  });
+  console.log(`[ai-belajar] suara AI mengubah ${voted} laga (bobot ber-odds ${learn?.odds.k ?? CFG.aiPriorK.odds}, tanpa odds ${learn?.none.k ?? CFG.aiPriorK.none})`);
 
   // 5) Tulis atomik + history
   // Sesi malam: pertahankan laga sesi pagi hari yang sama (dari predictions.json sebelumnya) agar beranda tetap menampilkan seluruh hari.

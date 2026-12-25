@@ -155,7 +155,7 @@ export function absenceImpact(list?: Absence[]) {
 }
 type AbsIn = { home: Absence[]; away: Absence[]; source: 'ai' | 'api' | 'both'; checked: boolean };
 
-export interface Ext { market?: MarketInfo | null; marketW?: number; tau?: number; table?: TableCtx | null; ctx?: MatchContext | null; /** v7: xG dari rating yang belajar dari pasar (scripts/ratings.ts) */ rating?: { lh: number; la: number; n: number } | null }
+export interface Ext { market?: MarketInfo | null; marketW?: number; tau?: number; table?: TableCtx | null; ctx?: MatchContext | null; /** v7: xG dari rating yang belajar dari pasar (scripts/ratings.ts) */ rating?: { lh: number; la: number; n: number } | null; /** v8: suara AI (pilihan 1X2 + bobot hasil belajar) */ ai?: { pick: '1' | 'X' | '2'; k: number } | null }
 type T3 = [number, number, number];
 
 /** Statistik dari matriks skor: peluang 1X2 dan Over 2.5. */
@@ -241,9 +241,10 @@ export function buildPrediction(fx: any, homeRow: any | null, awayRow: any | nul
     p3 = geoBlend(model3, [market.home, market.draw, market.away], mw);
     if (market.over25 !== undefined) o25t = (1 - mw) * s0.o25 + mw * market.over25;
   }
-  const raw3: T3 = p3;
+  const raw3: T3 = p3, vote = ext?.ai && ext.ai.k > 0 ? ext.ai : null; // raw3 = sebelum suara AI, dipakai evaluate.ts untuk belajar
+  if (vote) { const x = p3.map((v, i) => v * ('1X2'[i] === vote.pick ? Math.exp(vote.k) : 1)), z = x[0] + x[1] + x[2]; p3 = x.map(v => v / z) as T3; }
   if (Math.abs(tau - 1) > 1e-9) p3 = temper(p3, tau);
-  if (market || Math.abs(tau - 1) > 1e-9) { const f = fitLambdas(lh, la, { p: p3, o25: o25t }); lh = f.lh; la = f.la; m = scoreMatrix(lh, la); }
+  if (market || vote || Math.abs(tau - 1) > 1e-9) { const f = fitLambdas(lh, la, { p: p3, o25: o25t }); lh = f.lh; la = f.la; m = scoreMatrix(lh, la); }
 
   let ph = 0, pd = 0, pa = 0, btts = 0; const tot = new Array(2 * MAXG + 1).fill(0); const cells: { s: string; p: number }[] = [];
   for (let i = 0; i <= MAXG; i++) for (let j = 0; j <= MAXG; j++) {

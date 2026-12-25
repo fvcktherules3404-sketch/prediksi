@@ -5,6 +5,8 @@ import { monthsOf, american, parseEspnOdds, toOver25, toFixture, teamResolver, T
 import { mapNames, marketLambdas, parseFdCsv, Ratings, buildRatings, appendLog } from './ratings.ts';
 import { espnOdds, fdOdds } from './freeData.ts';
 import { detectAnomaly } from './anomaly.ts';
+import { learnAi } from './evaluate.ts';
+import { CFG } from './config.ts';
 import { strongPick, strongHit } from '../shared/picks.ts';
 import { buildPrediction, matrixStats, scoreMatrix } from './engine.ts';
 import { addFixture, emptyResults } from './results.ts';
@@ -48,6 +50,11 @@ assert.equal(detectAnomaly({ ...base, market: mk(0.45, 0.28, 0.27, { home: 0.51,
 assert.equal(detectAnomaly({ ...base, market: mk(0.42, 0.29, 0.29, { home: 0.55, draw: 0.25, away: 0.2 }), modelProbs: { home: 0.58, draw: 0.25, away: 0.17 } })!.level, 'tinggi');
 { const p = buildPrediction(fx, null, null, lg, null, null, { rating: { lh: 3, la: 0.5, n: 25 }, market: { ...mk(0.86, 0.09, 0.05), over25: 0.7 } }), sp = strongPick(p)!; assert(sp && sp.p >= 0.85); assert.equal(strongPick({ ...p, anomaly: { level: 'waspada', why: [] } }), undefined, 'anomali tidak pernah jadi Pick Terkuat'); assert.notEqual(strongPick({ ...p, market: undefined })?.tier, 'S', 'S butuh odds'); }
 assert(strongHit({ tier: 'S', kind: 'dc', label: '', p: 1, side: '2' }, [1, 1]) && !strongHit({ tier: 'S', kind: 'win', label: '', p: 1, side: '1' }, [1, 1]) && !strongHit({ tier: 'A', kind: 'u35', label: '', p: 1 }, [2, 2]));
+// v8: suara AI & belajar
+{ const e = { rating: { lh: 1.5, la: 1.3, n: 25 } }, a = buildPrediction(fx, null, null, lg, null, null, e), b = buildPrediction(fx, null, null, lg, null, null, { ...e, ai: { pick: '2', k: 0.3 } });
+  assert(b.probs.away > a.probs.away + 0.04 && b.xg.away > a.xg.away, 'suara AI menaikkan pilihannya'); assert.deepEqual(b.rawProbs, a.rawProbs, 'peluang untuk belajar tidak tercampur suara AI');
+  const mkS = (good: boolean, n: number) => Array.from({ length: n }, (_, i) => ({ id: i, engine: 'v7', aiPick: '1', out: (good ? i % 10 < 7 : i % 10 < 2) ? '1' : '2', goals: [1, 0], raw: { home: 0.45, draw: 0.25, away: 0.3 } })) as any;
+  const g = learnAi(mkS(true, 400)), j = learnAi(mkS(false, 400)), z = learnAi([]); assert(g.none.k > 0.4 && j.none.k < 0.05 && z.none.k === CFG.aiPriorK.none && z.odds.k === 0, JSON.stringify([g.none, j.none, z.none])); assert(/pilih kandang benar 70%/.test(g.lesson)); }
 console.log('v7 satuan OK');
 
 // ---------- putaran penuh: API-Football di-suspend, hanya ESPN + football-data (jaringan palsu, folder sementara) ----------
