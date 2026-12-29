@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Calibration, Prediction, PredictionsFile, Metadata } from '../shared/types.ts';
 import { CFG } from './config.ts';
 import { ApiUsage } from './apiUsage.ts';
+import { simpanPemakaianGemini } from './geminiCall.ts';
 import { hasSearch, tavilySummary } from './search.ts';
 import { FootballApi, readApiKeys } from './footballApi.ts';
 import { buildPrediction, leagueAverages } from './engine.ts';
@@ -290,4 +291,7 @@ async function main() {
   if (hasSearch()) console.log(`[tavily] ${tavilySummary()}`);
   console.log(meta.message, `API ${usage.used}/${usage.limit}`, `AI ${ai.summarized}`);
 }
-if (process.argv[1]?.endsWith("run.ts") || process.env.FORCE_RUN) main().catch(e => { console.error('::warning::' + e); process.exit(0); });
+if (process.argv[1]?.endsWith("run.ts") || process.env.FORCE_RUN) main().then(() => false, e => { console.error('::warning::' + e); return true; }).then(rusak => {
+  try { simpanPemakaianGemini(path.join(CFG.cacheDir, 'gemini_usage.json')); } catch (e) { console.warn('[gemini] hitungan pemakaian tidak tersimpan: ' + e); }
+  if (rusak) process.exit(0);
+});
