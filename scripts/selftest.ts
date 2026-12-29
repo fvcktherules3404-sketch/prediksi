@@ -524,3 +524,18 @@ console.log('multi-key OK');
   } finally { globalThis.fetch = realFetch; CFG.cacheDir = oldDir; for (const [n, v] of [['TAVILY_API_KEY', oldEnv.k1], ['TAVILY_API_KEY_2', oldEnv.k2], ['TAVILY_API_KEY_3', oldEnv.k3]] as const) { if (v === undefined) delete process.env[n]; else process.env[n] = v; } }
 }
 console.log('tavily multi-key OK');
+
+{
+  // Hitungan panggilan Gemini: gagal ikut dihitung, run berikutnya di hari yang sama ditambahkan, hari baru mulai dari nol
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gem-')), 'gemini_usage.json'), realFetch = globalThis.fetch, baca = () => JSON.parse(fs.readFileSync(f, 'utf8'));
+  const { geminiGenerate, simpanPemakaianGemini, hariPasifik } = await import('./geminiCall.ts');
+  try {
+    simpanPemakaianGemini(f); fs.rmSync(f); // buang hitungan dari tes lain
+    globalThis.fetch = (async () => new Response('{}')) as any; await geminiGenerate('k', {}); await geminiGenerate('k', {});
+    globalThis.fetch = (async () => new Response('x', { status: 400 })) as any; await assert.rejects(geminiGenerate('k', {}));
+    simpanPemakaianGemini(f); assert.deepEqual([baca().n, baca().gagal, baca().date], [3, 1, hariPasifik()]);
+    simpanPemakaianGemini(f); assert.equal(baca().n, 3, 'tidak dihitung dua kali');
+    fs.writeFileSync(f, JSON.stringify({ date: '2020-01-01', n: 99, gagal: 9 })); simpanPemakaianGemini(f); assert.equal(baca().n, 0);
+  } finally { globalThis.fetch = realFetch; }
+}
+console.log('hitungan Gemini OK');

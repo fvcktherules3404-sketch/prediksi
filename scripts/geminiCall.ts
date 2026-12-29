@@ -1,7 +1,23 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { CFG } from './config.ts';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 let resolved: string | null = null;
+
+/** Hitungan panggilan untuk halaman Pemakaian Kuota di admin. Hari = waktu Pasifik, sama dengan jam reset jatah Gemini. */
+export const hariPasifik = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+const hitung: Record<string, { n: number; gagal: number }> = {};
+function catat(ok: boolean) { const h = (hitung[hariPasifik()] ??= { n: 0, gagal: 0 }); h.n++; if (!ok) h.gagal++; }
+/** Tambahkan hitungan run ini ke berkas (hanya hari terakhir yang disimpan). Dipanggil sekali di akhir run.ts, bukan dari tes. */
+export function simpanPemakaianGemini(file: string, now = Date.now()) {
+  const date = hariPasifik(now), b = hitung[date] ?? { n: 0, gagal: 0 };
+  let lama = { n: 0, gagal: 0 };
+  try { const o = JSON.parse(fs.readFileSync(file, 'utf8')); if (o.date === date) lama = { n: Number(o.n) || 0, gagal: Number(o.gagal) || 0 }; } catch {}
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ date, n: lama.n + b.n, gagal: lama.gagal + b.gagal, waktu: now }));
+  for (const k of Object.keys(hitung)) delete hitung[k];
+}
 
 /** Daftar model yang mendukung generateContent untuk API key ini. */
 async function listModels(key: string): Promise<string[]> {
@@ -35,7 +51,8 @@ export async function geminiGenerate(key: string, body: unknown, preferred = CFG
       method: 'POST', 
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, 
       body: JSON.stringify(body),
-    });
+    }).catch(e => { catat(false); throw e; });
+    catat(res.ok);
     
     if (res.ok) { 
       resolved = model; 
